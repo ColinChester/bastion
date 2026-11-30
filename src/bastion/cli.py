@@ -352,6 +352,52 @@ def cmd_backfill_index(args, cfg) -> int:
     return 0
 
 
+TAILSCALE_CLIS = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+LOCAL_CONSOLE = "http://localhost:8787"
+
+
+def _runner():
+    from bastion.macos import Runner
+
+    return Runner()
+
+
+def console_url(cfg, runner) -> tuple[str, str]:
+    """The console's address and where it came from. config.toml's executor.origin (set by
+    setup-phase3.sh) wins; without sudo that file is unreadable, so ask Tailscale for this
+    Mac's name, the same way setup-phase2.sh does; last, the local-only address."""
+    if cfg.executor.origin:
+        return cfg.executor.origin.rstrip("/"), "config.toml"
+    for cli_path in TAILSCALE_CLIS:
+        res = runner.run([cli_path, "status", "--json"], timeout=10)
+        if not res.ok:
+            continue
+        try:
+            name = (json.loads(res.out).get("Self") or {}).get("DNSName", "").rstrip(".")
+        except (ValueError, AttributeError):
+            continue
+        if name:
+            return f"https://{name}", "Tailscale"
+    return LOCAL_CONSOLE, "local only"
+
+
+def cmd_console(args, cfg) -> int:
+    runner = _runner()
+    url, source = console_url(cfg, runner)
+    print(url)  # alone on stdout, so `open "$(bastion console)"` works
+    if source == "local only":
+        print("Tailscale's name wasn't found, so this address works only on this Mac.",
+              file=sys.stderr)
+    print(f"  approvals: {url}/approvals\n  enroll a passkey: {url}/enroll\n"
+          "  Phoenix traces (this Mac only): http://localhost:6006", file=sys.stderr)
+    if args.open:
+        res = runner.run(["open", url], timeout=10)
+        if not res.ok:
+            print(f"couldn't open a browser: {res.err.strip()}", file=sys.stderr)
+            return 1
+    return 0
+
+
 def cmd_rules(args, cfg) -> int:
     from bastion.detect.sigma import load_rules
 
@@ -394,6 +440,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("status", help="daemon heartbeat, sensors, 24 h counts")
     sub.add_parser("doctor", help="check every sensor is installed and producing data")
+    p = sub.add_parser("console", help="print the web console's address (no sudo needed)")
+    p.add_argument("--open", action="store_true", help="also open it in your browser")
     p = sub.add_parser("posture", help="run the read-only posture checks")
     p.add_argument("--quick", action="store_true", help="skip the slow software update check")
     p.add_argument("--out", help="folder for the .md/.json report (default: current folder)")
@@ -452,7 +500,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         cfg = Config()  # posture, whoowns, rules and replay work fine with defaults
     handler = {
-        "status": cmd_status, "doctor": cmd_doctor, "posture": cmd_posture,
+        "status": cmd_status, "doctor": cmd_doctor, "console": cmd_console,
+        "posture": cmd_posture,
         "whoowns": cmd_whoowns, "test-push": cmd_test_push, "report": cmd_report,
         "rules": cmd_rules, "replay": cmd_replay, "detections": cmd_detections,
         "enable-edge-api": cmd_enable_edge_api, "backfill-index": cmd_backfill_index,
