@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 49 | 2026-11-29 | Detection | Claude Code keychain filter missed the native installer's real path, the desktop app's copy and the quoted item name (40 hits) | fixed |
 | 48 | 2026-11-23 | Agents | First real-API synthetic eval: 47/51 (summaries quoting commands, inconclusive on empty tools, Warden prompt gaps) | fixed |
 | 47 | 2026-11-23 | Detection | Keychain rule: git's gh credential helper and Claude Code's own login; parent shown as the shell, not gh | fixed |
 | 46 | 2026-11-21 | Agents | Prompt review: injection-forgeable delimiters, stale "observe-only" Warden, high-rule benigns closing unseen, an inconclusive token theft | fixed |
@@ -59,6 +60,32 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 49. Claude Code keychain filter missed its real paths and the quoted item name
+
+**Symptom.** The pre-autonomy review (`sudo bastion report --days 6`, Nov 29) still showed 40
+`Keychain Secrets Read With the security CLI` hits from Claude Code reading its own
+`Claude Code-credentials` item: 36 from `~/.local/share/claude/versions/2.1.326` and 4 from
+the Claude desktop app's bundled copy under
+`~/Library/Application Support/Claude/claude-code/2.1.331/<hash>/claude.app/Contents/MacOS/claude`.
+
+**Cause.** Two gaps in #47's `filter_claude_code`, both from writing it against assumed
+data instead of the recorded events. The path pattern expected `versions/<v>/claude`, but the
+native installer keeps each version as a single file named after it (`versions/2.1.326`),
+and it didn't know the desktop app's location. The command-line match expected
+`-s Claude Code-credentials`, but the recorded command line quotes the item name
+(`-s "Claude Code-credentials"`), so even a correct path wouldn't have matched. The tests
+used an unquoted sample, so they passed.
+
+**Fix.** The path pattern accepts `versions/<v>` and the desktop app's
+`claude-code/<v>/<hash>/claude.app/Contents/MacOS/claude`; the command line may quote the item.
+Look-alikes (another file under `versions/`, another binary in the app bundle, another
+Application Support folder, another item from Claude Code's path) still fire. The report's
+three samples were replayed through the rule: all filtered. The gh credential-helper sample
+in the same report is already filtered by #47; it was probably recorded before that rule reached bastiond.
+
+Test: `test_claude_code_reading_its_own_login_is_filtered`,
+`test_claude_filter_is_only_for_its_own_item_and_locations` (quoted samples added).
 
 ## 48. First real-API synthetic eval: 47/51
 

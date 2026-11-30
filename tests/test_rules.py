@@ -163,6 +163,7 @@ GH_READ = "/usr/bin/security find-generic-password -s gh:github.com -wa ColinChe
 CLAUDE_VSCODE = ("/Users/colin/.vscode/extensions/anthropic.claude-code-2.1.330-darwin-arm64/"
                  "resources/native-binary/claude")
 CLAUDE_READ = "security find-generic-password -a colin -w -s Claude Code-credentials"
+CLAUDE_READ_QUOTED = 'security find-generic-password -a colin -w -s "Claude Code-credentials" '
 KEYCHAIN = "Keychain Secrets Read With the security CLI"
 
 
@@ -194,8 +195,15 @@ def test_claude_code_reading_its_own_login_is_filtered():
                                   parent_path=CLAUDE_VSCODE,
                                   parent_cmdline=CLAUDE_VSCODE + " auth status --json"))
     for parent in ("/Users/colin/.local/share/claude/versions/2.1.4/claude",
+                   # issue 49: the native installer's real layout, and the desktop app's copy
+                   "/Users/colin/.local/share/claude/versions/2.1.326",
+                   "/Users/colin/Library/Application Support/Claude/claude-code/2.1.331/"
+                   "5cdc5c10ac5c/claude.app/Contents/MacOS/claude",
                    "/Users/colin/.claude/local/claude"):
         assert not fires(KEYCHAIN, ex("/usr/bin/security", CLAUDE_READ, platform=1,
+                                      parent_path=parent))
+        # issue 49: the recorded command line quotes the item name
+        assert not fires(KEYCHAIN, ex("/usr/bin/security", CLAUDE_READ_QUOTED, platform=1,
                                       parent_path=parent))
 
 
@@ -206,3 +214,18 @@ def test_claude_filter_is_only_for_its_own_item_and_locations():
                               parent_path=CLAUDE_VSCODE))
     assert fires(KEYCHAIN, ex("/usr/bin/security", CLAUDE_READ, platform=1,
                               parent_path="/private/tmp/claude"))
+    # look-alikes of the issue 49 locations still fire
+    for parent in ("/Users/colin/.local/share/claude/versions/evil",
+                   "/Users/colin/.local/share/claude/versions/2.1.326/stealer",
+                   "/Users/colin/Library/Application Support/Claude/claude-code/2.1.331/"
+                   "5cdc5c10ac5c/claude.app/Contents/MacOS/helper",
+                   "/Users/colin/Library/Application Support/Evil/claude-code/2.1.331/"
+                   "5cdc5c10ac5c/claude.app/Contents/MacOS/claude"):
+        for cmd in (CLAUDE_READ, CLAUDE_READ_QUOTED):
+            assert fires(KEYCHAIN, ex("/usr/bin/security", cmd, platform=1,
+                                      parent_path=parent))
+    # a quoted read of a different item from Claude Code's own location still fires
+    assert fires(KEYCHAIN, ex("/usr/bin/security",
+                              'security find-generic-password -w -s "Chrome Safe Storage"',
+                              platform=1,
+                              parent_path="/Users/colin/.local/share/claude/versions/2.1.326"))
