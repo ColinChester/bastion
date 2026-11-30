@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 
@@ -16,6 +17,7 @@ from bastion.config import ConfigPermissionError
 from bastion.daemon import HEARTBEAT_KEY, Pipeline
 from bastion.detect.sigma import load_rules
 from bastion.doctor import _ingest_checks
+from bastion.macos import Result
 from bastion.posture import Posture
 from bastion.store import Store
 
@@ -36,6 +38,69 @@ def test_cli_rules_works_without_sudo(monkeypatch, capsys):
     monkeypatch.setattr(cli, "load_config", _deny_config)
     assert cli.main(["rules"]) == 0
     assert "15 rules loaded, 0 errors" in capsys.readouterr().out
+
+
+class _ConsoleRunner:
+    """Answers `tailscale status --json` (or not) and records every command."""
+
+    def __init__(self, tailscale: dict[str, Result] | None = None, open_ok: bool = True):
+        self.tailscale = tailscale or {}
+        self.open_ok = open_ok
+        self.calls = []
+
+    def run(self, cmd, timeout=30):
+        self.calls.append(cmd)
+        if cmd[0] == "open":
+            return Result(0, "", "") if self.open_ok else Result(1, "", "no browser")
+        return self.tailscale.get(cmd[0], Result(127, "", f"{cmd[0]}: not found"))
+
+
+TS_JSON = json.dumps({"Self": {"DNSName": "colins-mac.tail1234.ts.net."}})
+
+
+def test_console_prints_the_configured_origin_alone_on_stdout(monkeypatch, capsys, cfg):
+    cfg.executor.origin = "https://colins-mac.tail1234.ts.net/"
+    runner = _ConsoleRunner()
+    monkeypatch.setattr(cli, "load_config", lambda path=None: cfg)
+    monkeypatch.setattr(cli, "_runner", lambda: runner)
+    assert cli.main(["console"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "https://colins-mac.tail1234.ts.net\n"
+    assert "https://colins-mac.tail1234.ts.net/approvals" in out.err
+    assert runner.calls == []  # config wins; Tailscale isn't asked
+
+
+def test_console_works_without_sudo_through_tailscale(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "load_config", _deny_config)
+    runner = _ConsoleRunner({
+        "tailscale": Result(127, "", "tailscale: not found"),  # not on PATH: app's CLI
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale": Result(0, TS_JSON, ""),
+    })
+    monkeypatch.setattr(cli, "_runner", lambda: runner)
+    assert cli.main(["console"]) == 0
+    assert capsys.readouterr().out == "https://colins-mac.tail1234.ts.net\n"
+
+
+@pytest.mark.parametrize("answer", [Result(1, "", "Tailscale is stopped"), Result(0, "{}", ""),
+                                    Result(0, "not json", ""), Result(0, "[]", "")])
+def test_console_falls_back_to_the_local_address(monkeypatch, capsys, answer):
+    monkeypatch.setattr(cli, "load_config", _deny_config)
+    monkeypatch.setattr(cli, "_runner", lambda: _ConsoleRunner({"tailscale": answer}))
+    assert cli.main(["console"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "http://localhost:8787\n"
+    assert "only on this Mac" in out.err
+
+
+def test_console_open_opens_the_address(monkeypatch, cfg):
+    cfg.executor.origin = "https://colins-mac.tail1234.ts.net"
+    runner = _ConsoleRunner()
+    monkeypatch.setattr(cli, "load_config", lambda path=None: cfg)
+    monkeypatch.setattr(cli, "_runner", lambda: runner)
+    assert cli.main(["console", "--open"]) == 0
+    assert runner.calls == [["open", "https://colins-mac.tail1234.ts.net"]]
+    monkeypatch.setattr(cli, "_runner", lambda: _ConsoleRunner(open_ok=False))
+    assert cli.main(["console", "--open"]) == 1
 
 
 def test_store_commands_need_root(monkeypatch, cfg):

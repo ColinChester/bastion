@@ -86,6 +86,7 @@ Commands that read Bastion's data or config need `sudo`, because that folder is 
 | `sudo bastion actions` / `approvals` | what Bastion did or would have done; what's waiting |
 | `sudo bastion approve\|deny\|undo ID` | decide or undo from the terminal |
 | `sudo bastion audit --verify` | check the action log hasn't been altered |
+| `bastion console [--open]` | print the web console's address (Approvals, passkey enrollment); no sudo needed |
 | `bastion rules [--dir rules]` | load and validate the Sigma rules |
 | `bastion replay {osquery,santa,unified_log} FILE` | run recorded logs through the pipeline into a scratch DB |
 
