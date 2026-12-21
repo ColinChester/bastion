@@ -229,3 +229,24 @@ def test_claude_filter_is_only_for_its_own_item_and_locations():
                               'security find-generic-password -w -s "Chrome Safe Storage"',
                               platform=1,
                               parent_path="/Users/colin/.local/share/claude/versions/2.1.326"))
+
+
+def test_lookalike_tool_reading_ssh_key_still_fires():
+    """A fake `git` or `ssh` outside a system or package-manager location (issue 50)."""
+    title = "Credential Store Opened by an Unexpected Process"
+    key = "/Users/colin/.ssh/id_ed25519"
+    for fake in ("/Users/colin/Downloads/git", "/private/tmp/.x/ssh",
+                 "/Users/colin/.local/bin/git-remote-https", "/Users/Shared/Finder"):
+        assert fires(title, fe(key, "open", proc=fake)), fake
+    for real in ("/usr/bin/ssh", "/usr/bin/git", "/opt/homebrew/bin/git",
+                 "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-remote-https",
+                 "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"):
+        assert not fires(title, fe(key, "open", proc=real)), real
+
+
+def test_any_downloads_folder_counts():
+    title = "Unsigned or Ad-hoc Signed Binary Run From a Download Folder"
+    for path in ("/Users/colin/Downloads/x", "/Users/colin/Torrent Downloads/x",
+                 "/Users/colin/Cloud downloads/sub/x"):
+        assert fires(title, ex(path, flags="ADHOC")), path
+    assert not fires(title, ex("/Users/colin/Documents/x", flags="ADHOC"))
