@@ -262,13 +262,16 @@ def dispatch(queries: EdgeQueries, name: str, raw: dict[str, str]):
 MAX_BODY = 64 * 1024
 
 # Executor operations reachable over HTTP. Each still needs its own proof: commands a
-# gateway signature, approvals and undo a passkey assertion, registration a one-time code.
+# gateway signature, approvals, denials and undo a passkey assertion, registration a
+# one-time code.
 EXEC_POST = {
     "command": lambda ex, b: ex.handle_command(b),
     "approval-options": lambda ex, b: ex.approval_options(str(b["approval_id"])),
     "approve": lambda ex, b: ex.approve(str(b["approval_id"]), str(b["challenge_id"]),
                                         b["credential"]),
-    "deny": lambda ex, b: ex.deny(str(b["approval_id"])),
+    "deny-options": lambda ex, b: ex.deny_options(str(b["approval_id"])),
+    "deny": lambda ex, b: ex.deny(str(b["approval_id"]), str(b["challenge_id"]),
+                                  b["credential"]),
     "undo-options": lambda ex, b: ex.undo_options(str(b["action_id"])),
     "undo": lambda ex, b: ex.undo(str(b["action_id"]), str(b["challenge_id"]),
                                   b["credential"]),

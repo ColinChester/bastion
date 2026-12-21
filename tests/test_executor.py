@@ -143,12 +143,13 @@ def test_suspend_refuses_protected_reused_and_missing_processes(ex):
     ex.set_mode("on")
     s = ex.system
     s.procs[10] = ProcInfo(10, "/usr/libexec/trustd", "x")
-    s.procs[11] = ProcInfo(11, "/Applications/Thing.app/Contents/MacOS/Finder", "x")
+    s.procs[11] = ProcInfo(11, "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", "x")
     s.procs[12] = ProcInfo(12, "/opt/bastion/venv/bin/python", "x")
     s.parents[os.getpid()] = 77
     s.procs[77] = ProcInfo(77, "/bin/zsh", "x")
     cases = [({"pid": 10, "path": "/usr/libexec/trustd"}, "protected"),
-             ({"pid": 11, "path": "/Applications/Thing.app/Contents/MacOS/Finder"}, "protected"),
+             ({"pid": 11, "path": "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"},
+              "protected"),
              ({"pid": 12, "path": "/opt/bastion/venv/bin/python"}, "protected"),
              ({"pid": 4000, "path": "/Users/colin/other"}, "different program"),
              ({"pid": 9999, "path": "/x"}, "no longer running"),
@@ -159,6 +160,19 @@ def test_suspend_refuses_protected_reused_and_missing_processes(ex):
         r = ex.handle_command(ex.signer.command("suspend_process", args))
         assert r["status"] == "refused" and why in r["detail"], (args, r)
     assert s.signals == []
+
+
+def test_lookalike_of_a_protected_name_can_be_suspended(ex):
+    # Malware can call itself Finder or sshd; only the real program's location protects it.
+    ex.set_mode("on")
+    for pid, path in ((21, "/Users/colin/Downloads/Finder"),
+                      (22, "/private/tmp/.x/sshd"),
+                      (23, "/Applications/Thing.app/Contents/MacOS/Finder")):
+        ex.system.procs[pid] = ProcInfo(pid, path, "x")
+        r = ex.handle_command(ex.signer.command("suspend_process", {"pid": pid, "path": path}))
+        assert r["status"] == "executed", (path, r)
+        assert "look" in r["detail"] or "protected program" in r["detail"]
+    assert [p for p, _ in ex.system.signals] == [21, 22, 23]
 
 
 def test_suspend_and_undo(ex):
@@ -371,7 +385,7 @@ def test_approval_executes_the_stored_request_not_the_callers(ex):
 def test_deny_and_expiry(ex):
     enroll(ex)
     r = ex.handle_command(ex.signer.command(*SUSPEND, auto=False))
-    assert ex.deny(r["approval_id"])["status"] == "denied"
+    assert ex.deny_local(r["approval_id"])["status"] == "denied"
     with pytest.raises(Rejected, match="denied"):
         ex.approve_local(r["approval_id"])
     r = ex.handle_command(ex.signer.command(*SUSPEND, auto=False))
@@ -420,3 +434,25 @@ def test_status_reports_mode_and_shadow_day(ex):
     assert st["mode"] == "shadow" and st["shadow_day"] == 1 and st["passkeys"] == 0
     ex.set_mode("on")
     assert ex.status()["mode"] == "on"
+
+
+def test_deny_needs_a_passkey(ex):
+    """A denied request never runs, so denying must be as hard to fake as approving (#50)."""
+    key = enroll(ex)
+    r = ex.handle_command(ex.signer.command(*SUSPEND, auto=False))
+    aid = r["approval_id"]
+    o = ex.deny_options(aid)
+    with pytest.raises(Rejected):
+        ex.deny(aid, o["challenge_id"], {"id": "made-up"})
+    assert ex.store.get_approval(aid)["status"] == "pending"
+    other = SoftPasskey(RP, ORIGIN)               # a key that was never enrolled
+    o = ex.deny_options(aid)
+    with pytest.raises(Rejected, match="unknown passkey"):
+        ex.deny(aid, o["challenge_id"], other.sign(o["options"]))
+    # an approval challenge can't be spent on a denial
+    o = ex.approval_options(aid)
+    with pytest.raises(Rejected, match="expired or already used"):
+        ex.deny(aid, o["challenge_id"], key.sign(o["options"]))
+    o = ex.deny_options(aid)
+    assert ex.deny(aid, o["challenge_id"], key.sign(o["options"]))["status"] == "denied"
+    assert ex.system.signals == []

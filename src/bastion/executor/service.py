@@ -363,7 +363,23 @@ class Executor:
                                    result["detail"], now)
         return {**result, "approval_id": approval_id}
 
-    def deny(self, approval_id: str, by: str = "console") -> dict:
+    # Deny needs a passkey too. A denied request never runs, so without one any local
+    # process that can reach the console could cancel a containment that is waiting for
+    # you (issues log #50).
+    def deny_options(self, approval_id: str) -> dict:
+        rec = self._pending(approval_id)
+        return self._assertion_options("deny", approval_id, rec["action_hash"])
+
+    def deny(self, approval_id: str, challenge_id: str, credential: dict) -> dict:
+        self._pending(approval_id)
+        cred = self._verify_assertion("deny", approval_id, challenge_id, credential)
+        return self._deny(approval_id, by=f"passkey:{cred[:12]}")
+
+    def deny_local(self, approval_id: str) -> dict:
+        """Deny from the root CLI on the Mac itself."""
+        return self._deny(approval_id, by="cli")
+
+    def _deny(self, approval_id: str, by: str) -> dict:
         self._pending(approval_id)
         self.store.finish_approval(approval_id, "denied", f"denied via {by}", _now())
         self.store.audit("approval_denied", {"approval_id": approval_id, "by": by})

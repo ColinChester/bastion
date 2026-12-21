@@ -32,7 +32,7 @@
     <dd><a href="/incident/{{ a.command.incident_id }}">{{ a.command.incident_id }}</a></dd>{% endif %}
   </dl>
   <button data-passkey="approve" data-id="{{ a.id }}">Approve with passkey</button>
-  <button data-plain="deny" data-id="{{ a.id }}" class="quiet">Deny</button>
+  <button data-passkey="deny" data-id="{{ a.id }}" class="quiet">Deny with passkey</button>
   <span data-status class="muted"></span>
 </div>
 {% else %}

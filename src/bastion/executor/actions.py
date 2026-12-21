@@ -178,11 +178,15 @@ class Actions:
             raise Refused("process is no longer running")
         if info.path != args["path"]:
             raise Refused("the process id now belongs to a different program")
-        if Path(info.path).name in self.cfg.protected_process_names:
-            raise Refused(f"{Path(info.path).name} is on the protected-process list")
+        # Protection follows where a program lives, never its name alone: anything can be
+        # called Finder or sshd, so a protected name outside a protected location is a
+        # look-alike and can be paused (issues log #50).
         if self._protected_path(info.path):
             raise Refused("program is in a protected system or security-tool location")
         return info
+
+    def _lookalike(self, path: str) -> bool:
+        return Path(path).name in self.cfg.protected_process_names
 
     def _do_suspend(self, args: dict) -> tuple[str, dict]:
         info = self._check_suspend(args)
@@ -190,7 +194,9 @@ class Actions:
             self.sys.send_signal(info.pid, signal.SIGSTOP)
         except OSError as exc:
             raise Failed(f"could not suspend pid {info.pid}: {exc.strerror}") from exc
-        return (f"suspended pid {info.pid}",
+        note = " (named like a protected program, but not in its location)" \
+            if self._lookalike(info.path) else ""
+        return (f"suspended pid {info.pid}{note}",
                 {"pid": info.pid, "path": info.path, "started": info.started})
 
     def _undo_suspend(self, undo: dict) -> str:

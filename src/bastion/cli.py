@@ -317,7 +317,7 @@ def cmd_decide(args, cfg) -> int:
         if args.cmd == "approve":
             result = ex.approve_local(args.id)
         elif args.cmd == "deny":
-            result = ex.deny(args.id, by="cli")
+            result = ex.deny_local(args.id)
         else:
             result = ex.undo_local(args.id)
     except Rejected as exc:

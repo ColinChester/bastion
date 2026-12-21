@@ -4,10 +4,11 @@ Server-rendered. Everything shown came from the machine's telemetry, which is un
 text, so templates autoescape all of it. The only script is static/passkey.js.
 
 The approval endpoints are relays: this service holds no key that can make anything
-happen. An approval or undo only works with a passkey assertion that bastiond verifies
-on the Mac; registering a passkey needs a one-time code from the root CLI. Deny and
-"request deletion" need no passkey because they can't release or destroy anything: deny
-keeps containment in place, and a deletion request still has to be approved.
+happen. An approval, a denial or an undo only works with a passkey assertion that
+bastiond verifies on the Mac; registering a passkey needs a one-time code from the root
+CLI. Deny needs one because a denied request never runs, so anything that could call it
+could cancel containment that is waiting for you. "Request deletion" needs no passkey: it
+only files a new request, which still has to be approved.
 """
 
 from __future__ import annotations
@@ -176,6 +177,8 @@ def create_app(settings: Settings, store: CoreStore | None = None, edge=None,
         guard(request, item_id)
         if kind == "approve":
             return relay("approval-options", {"approval_id": item_id})
+        if kind == "deny":
+            return relay("deny-options", {"approval_id": item_id})
         if kind == "undo":
             return relay("undo-options", {"action_id": item_id})
         raise HTTPException(404)
@@ -187,14 +190,11 @@ def create_app(settings: Settings, store: CoreStore | None = None, edge=None,
                  "credential": body.get("credential")}
         if kind == "approve":
             return relay("approve", {"approval_id": item_id, **proof})
+        if kind == "deny":
+            return relay("deny", {"approval_id": item_id, **proof})
         if kind == "undo":
             return relay("undo", {"action_id": item_id, **proof})
         raise HTTPException(404)
-
-    @app.post("/api/deny/{item_id}")
-    def deny(item_id: str, request: Request):
-        guard(request, item_id)
-        return relay("deny", {"approval_id": item_id})
 
     @app.post("/api/request-delete/{item_id}")
     def request_delete(item_id: str, request: Request):

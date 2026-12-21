@@ -300,7 +300,7 @@ A proposed action passes two independent checks before anything changes: the gat
 | `never-quarantine-system-files` | forbid | Quarantine under `/System`, `/usr`, `/bin`, `/sbin`, `/Library`, `/Applications`, `/opt` |
 | `protected-programs` | forbid | Any action on system paths, Bastion, osquery, Santa, LuLu, BlockBlock, Tailscale or OrbStack |
 
-**Approvals and undo.** Passkeys (WebAuthn, via `py_webauthn`) are registered with a one-time 8-digit code from `sudo bastion passkey enroll` (10 minutes, 5 tries). To approve or undo, the console asks bastiond for options; the challenge is `sha256("bastion-v1|" + random + purpose|subject|action_hash)`, single use, so a signature can't be moved to another request. bastiond verifies the assertion, origin and RP id itself and then runs the stored request. Deny needs no passkey; undo does. On the Mac, `sudo bastion approve|deny|undo ID` does the same without a passkey.
+**Approvals and undo.** Passkeys (WebAuthn, via `py_webauthn`) are registered with a one-time 8-digit code from `sudo bastion passkey enroll` (10 minutes, 5 tries). To approve, deny or undo, the console asks bastiond for options; the challenge is `sha256("bastion-v1|" + random + purpose|subject|action_hash)`, single use, so a signature can't be moved to another request. bastiond verifies the assertion, origin and RP id itself and then runs the stored request. Deny and undo need one too. On the Mac, `sudo bastion approve|deny|undo ID` does the same without a passkey.
 
 **Shadow mode and going live.** The mode lives in the executor's database. `sudo bastion autonomy on` refuses before day 15 unless `--force`; `off` returns to shadow at any time. No HTTP route changes it. Approved requests run even in shadow mode, because a person decided them.
 
@@ -325,7 +325,7 @@ Three HTTP APIs and two command-line tools connect the parts; every HTTP surface
 | `/v1/detections/{id}/ack` | POST | Mark a detection triaged (the only Phase 2 write) |
 | `/v1/exec/status`, `actions`, `approvals` | GET | Executor state (only when the executor is enabled) |
 | `/v1/exec/command` | POST | Submit a signed command |
-| `/v1/exec/approval-options`, `approve`, `deny`, `undo-options`, `undo` | POST | Passkey ceremonies for approvals and undo |
+| `/v1/exec/approval-options`, `approve`, `deny-options`, `deny`, `undo-options`, `undo` | POST | Passkey ceremonies for approvals, denials and undo |
 | `/v1/exec/passkey-options`, `passkey-register` | POST | Passkey enrollment with the one-time code |
 
 Unknown routes or parameters are refused; POST bodies are capped at 64 KB.
@@ -342,7 +342,7 @@ Unknown routes or parameters are refused; POST bodies are capped at 64 KB.
 | `/enroll` | Register a passkey with the one-time code |
 | `POST /api/enroll/options`, `/api/enroll/verify` | Relay enrollment to bastiond |
 | `POST /api/{approve\|undo}/{id}/options`, `/verify` | Relay passkey approval and undo |
-| `POST /api/deny/{id}`, `/api/request-delete/{id}` | Deny a request; ask to delete a contained item |
+| `POST /api/request-delete/{id}` | Ask to delete a contained item (files a new request that still needs a passkey) |
 
 The console's API accepts only same-origin JSON (origin and `Sec-Fetch-Site` checked, ids validated); its CSP allows scripts and connections to its own origin only.
 

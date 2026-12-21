@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 50 | 2026-12-21 | Actions, Detection | Three bypasses from a code review: look-alike names escaped suspension, a fake `git` could read SSH keys unflagged, and any local process could deny an approval | fixed |
 | 49 | 2026-11-29 | Detection | Claude Code keychain filter missed the native installer's real path, the desktop app's copy and the quoted item name (40 hits) | fixed |
 | 48 | 2026-11-23 | Agents | First real-API synthetic eval: 47/51 (summaries quoting commands, inconclusive on empty tools, Warden prompt gaps) | fixed |
 | 47 | 2026-11-23 | Detection | Keychain rule: git's gh credential helper and Claude Code's own login; parent shown as the shell, not gh | fixed |
@@ -60,6 +61,35 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 50. Look-alike names, a fake git and an unauthenticated deny
+
+**Symptom.** A Dec 21 review of the repo found three ways round the safety checks, all
+confirmed in the code:
+1. `suspend_process` refused any program whose file name was on the protected list, so
+   malware named `Finder` or `sshd` in `~/Downloads` could never be paused.
+2. The credential-store rule trusted readers by file name alone (`Image|endswith: /git`),
+   so a binary called `git` in `~/Downloads` could open `~/.ssh/id_*` without a detection.
+3. The console's `POST /api/deny/{id}` needed no passkey. Any local process that could reach
+   `127.0.0.1:8787` could cancel a containment request that was waiting for approval.
+
+**Cause.** Names were treated as identity in two places, and deny was assumed harmless
+because it "keeps containment in place", which is only true for undo requests, not for
+containment that is still waiting.
+
+**Fix.**
+1. Protection now follows location only (`protected_path_prefixes`, which gained BlockBlock's
+   app and Homebrew's Tailscale). A protected name elsewhere is paused like anything else and
+   the action notes it is a look-alike.
+2. `filter_expected` requires the tool to run from a system or package-manager location
+   (`/usr/bin/`, `/System/`, `/Applications/`, `/opt/homebrew/`…) as well as match the name.
+3. Deny is a passkey ceremony like approve and undo (`deny-options` and `deny` on the edge
+   API, `/api/deny/{id}/options|verify` on the console). The root CLI still denies without
+   one. The download-folder rule was also generalized to any folder named `*Downloads`.
+
+Test: `test_lookalike_of_a_protected_name_can_be_suspended`,
+`test_lookalike_tool_reading_ssh_key_still_fires`, `test_deny_needs_a_passkey`,
+`test_any_downloads_folder_counts`, and the console flow in `test_phase3_flow.py`.
 
 ## 49. Claude Code keychain filter missed its real paths and the quoted item name
 

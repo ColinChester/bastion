@@ -83,6 +83,8 @@ class ExecutorConfig:
     launch_dirs: list[str] = field(default_factory=lambda: [
         "/Library/LaunchAgents/", "/Library/LaunchDaemons/"])
     user_launch_dir_pattern: str = r"^/Users/[^/]+/Library/LaunchAgents/"
+    # Names of programs that are never paused *when they run from a protected location*
+    # below. The same name anywhere else is reported as a look-alike and gets no protection.
     protected_process_names: list[str] = field(default_factory=lambda: [
         "launchd", "kernel_task", "WindowServer", "loginwindow", "Finder", "Dock",
         "SystemUIServer", "santad", "Santa", "com.northpolesec.santa.daemon", "LuLu",
@@ -94,7 +96,8 @@ class ExecutorConfig:
         "/Applications/Santa.app/", "/Applications/LuLu.app/",
         "/Applications/BlockBlock Helper.app/", "/Library/Objective-See/",
         "/Library/SystemExtensions/", "/Applications/Tailscale.app/",
-        "/Applications/OrbStack.app/",
+        "/Applications/OrbStack.app/", "/Applications/BlockBlock.app/",
+        "/opt/homebrew/Cellar/tailscale/", "/usr/local/Cellar/tailscale/",
     ])
     protected_label_prefixes: list[str] = field(default_factory=lambda: [
         "com.apple.", "com.bastion.", "io.osquery.", "com.northpolesec.",

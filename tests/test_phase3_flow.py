@@ -217,8 +217,18 @@ def test_console_passkey_enroll_approve_and_undo(world, console):
         "challenge_id": start["challenge_id"], "credential": key.sign(start["options"])})
     assert result.json()["status"] == "executed" and not world["evil"].exists()
 
-    assert console.post(f"/api/deny/{approvals['suspend_process']}", json={}).json()[
-        "status"] == "denied"
+    sid = approvals["suspend_process"]
+    # deny without a passkey is gone: no plain route, and a forged proof is rejected
+    assert console.post(f"/api/deny/{sid}", json={}).status_code in (404, 405)
+    start = console.post(f"/api/deny/{sid}/options", json={}).json()
+    forged = console.post(f"/api/deny/{sid}/verify", json={
+        "challenge_id": start["challenge_id"], "credential": {"id": "not-a-key"}})
+    assert forged.status_code == 400
+    assert world["executor"].store.get_approval(sid)["status"] == "pending"
+    start = console.post(f"/api/deny/{sid}/options", json={}).json()
+    assert console.post(f"/api/deny/{sid}/verify", json={
+        "challenge_id": start["challenge_id"], "credential": key.sign(start["options"])}
+    ).json()["status"] == "denied"
     action_id = result.json()["action_id"]
     asked = console.post(f"/api/request-delete/{action_id}", json={})
     assert asked.json()["status"] == "pending_approval"
@@ -236,12 +246,12 @@ def test_console_api_refuses_cross_site_and_bad_requests(world, console):
     world["run"]("suspicious", 0.7)
     aid = world["executor"].list_approvals()[0]["id"]
     evil = {"Origin": "https://evil.example"}
-    assert console.post(f"/api/deny/{aid}", json={}, headers=evil).status_code == 403
-    assert console.post(f"/api/deny/{aid}", json={},
+    assert console.post(f"/api/deny/{aid}/options", json={}, headers=evil).status_code == 403
+    assert console.post(f"/api/deny/{aid}/options", json={},
                         headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
-    assert console.post(f"/api/deny/{aid}", content="x",
+    assert console.post(f"/api/deny/{aid}/options", content="x",
                         headers={"Content-Type": "text/plain"}).status_code == 415
-    assert console.post("/api/deny/../../etc", json={}).status_code in (400, 404)
+    assert console.post("/api/deny/../../etc/options", json={}).status_code in (400, 404)
     assert console.post("/api/approve/zzzz/options", json={}).status_code == 400
     # approving without a registered passkey is refused by the executor
     r = console.post(f"/api/approve/{aid}/options", json={})
@@ -253,7 +263,7 @@ def test_console_without_executor_explains(world):
     app = create_app(world["settings"], world["core"])
     client = TestClient(app, base_url=ORIGIN)
     assert "set up yet" in client.get("/approvals").text
-    assert client.post("/api/deny/abcdef12", json={}).status_code == 503
+    assert client.post("/api/deny/abcdef12/options", json={}).status_code == 503
 
 
 # ---- over real HTTP, the gateway's own API, and the root CLI --------------------------

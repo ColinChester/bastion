@@ -66,7 +66,7 @@
 
   const READY = "Continue with Face ID / Touch ID";
 
-  // Buttons: data-passkey="approve|undo" data-id="…"; data-plain="deny|request-delete".
+  // Buttons: data-passkey="approve|deny|undo" data-id="…"; data-plain="request-delete".
   document.addEventListener("click", async (ev) => {
     const btn = ev.target.closest("button[data-passkey], button[data-plain]");
     if (!btn) { return; }
@@ -105,7 +105,7 @@
       show(btn, "Checking…");
       const done = await post(`/api/${kind}/${btn.dataset.id}/verify`,
         { challenge_id: start.challenge_id, credential });
-      if (!["executed", "undone"].includes(done.status)) {
+      if (!["executed", "denied", "undone"].includes(done.status)) {
         throw new Error(done.detail || done.status);
       }
       location.reload();

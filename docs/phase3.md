@@ -59,8 +59,9 @@ can't be replayed or moved to a different request. Requests expire after 7 days.
 
 - Register a device: `sudo bastion passkey enroll` prints a one-time 8-digit code
   (10 minutes, 5 tries); enter it at `/enroll` in the console on that device.
-- Approve, deny or undo on the console's **Approvals and actions** page. Undo needs the
-  passkey too. Deny doesn't.
+- Approve, deny or undo on the console's **Approvals and actions** page. Deny and undo
+  need the passkey too: a denied request never runs, so a free deny would let anything on
+  the Mac cancel containment that is waiting for you.
 - No phone to hand: `sudo bastion approve|deny|undo ID` on the Mac. Root is already able
   to do anything, so the terminal needs no passkey.
 
