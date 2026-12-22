@@ -6,13 +6,13 @@ Colin Chester · Nov 11, 2026
 
 ## Overview
 
-Bastion is an autonomous security agent system for one Mac (an Apple silicon MacBook Pro). Sensors record what happens, rules raise detections, a Claude-based orchestrator and domain agents investigate each detection, and a policy-checked executor contains threats on its own or asks for a passkey approval first. It is built in phases; Phases 0–2 are complete and Phase 3 is built and in its 14-day shadow period.
+Bastion is an autonomous security agent system for one Mac (an Apple silicon MacBook Pro). Sensors record what happens, rules raise detections, a Claude-based orchestrator and domain agents investigate each detection, and a policy-checked executor contains threats on its own or asks for a passkey approval first. It is built in phases; Phases 0–3 are complete, and automatic containment is on after Phase 3's 14-day shadow period.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0–1 | Sensors, OCSF pipeline, redaction, Sigma rules, posture audit, shadow week | Done (gate met) |
 | 2 | Orchestrator (Warden) and three agents, self-hosted ntfy, digest, tracing, incident page | Done (45 of 46 on the labeled set) |
-| 3 | Action gateway, Cedar policies, signed commands, passkey approvals, undo, audit log | Built; 14-day shadow before going live |
+| 3 | Action gateway, Cedar policies, signed commands, passkey approvals, undo, audit log | Done; live after the 14-day shadow period |
 | 4 | Move the core to an Oracle Cloud VM over Tailscale, NATS JetStream, privilege split, more agents | Planned |
 | 5 | Atomic Red Team and prompt-injection validation, metrics, demo | Planned |
 
