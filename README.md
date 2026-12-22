@@ -32,8 +32,6 @@ LuLu · BlockBlock · KnockKnock: Objective-See tools, installed alongside
 
 ## Results so far
 
-<!-- DRAFT: Colin to confirm each figure before publishing. -->
-
 | Measure | Result | Source |
 | --- | --- | --- |
 | Detections firing on the real Mac | 16 of 16, with harmless decoys | [trigger test](docs/phase1-review.md#true-positives-trigger-test) |
@@ -121,8 +119,6 @@ Commands that read Bastion's data or config need `sudo`, because that folder is 
   daily push defaults to the public ntfy.sh server.
 
 ## How I built this
-
-<!-- DRAFT: Colin to rewrite in his own words; this is a starting point. -->
 
 I designed Bastion and made its decisions; most of the code was written with Claude Code
 as a pair programmer, which the commit history shows. My part:
