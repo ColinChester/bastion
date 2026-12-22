@@ -165,3 +165,7 @@ system commands by a fake runner.
 How it all fits together is in [docs/architecture.md](docs/architecture.md), and the original plan in [docs/plan.md](docs/plan.md). Design choices so far are recorded in [docs/decisions.md](docs/decisions.md), the Phase 1 shadow-week review in
 [docs/phase1-review.md](docs/phase1-review.md), and every
 problem hit so far, with its cause and fix, in [docs/issues-log.md](docs/issues-log.md).
+
+## Licence
+
+[MIT](LICENSE)
