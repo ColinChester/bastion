@@ -205,7 +205,8 @@ def test_timeout_is_unknown_then_settles_on_what_really_happened(world, monkeypa
     assert inc.responses[0].action_id == world["executor"].list_actions()[0]["id"]
     assert inc.responses[1].approval_id == world["executor"].list_approvals()[0]["id"]
     assert len(world["pushes"]) == 1
-    assert "Contained: Bastion paused" in world["pushes"][0].content.decode()
+    settled = world["pushes"][0].content.decode()
+    assert "Contained: Bastion paused" in settled and "asking to move the file" in settled
     settle(world)                                             # settled once, never resent
     assert len(world["pushes"]) == 1
     assert world["system"].signals == [(4000, signal.SIGSTOP)]
@@ -291,6 +292,11 @@ def test_push_wording_when_some_outcomes_are_unknown(world):
     assert "Nothing was" not in line((pause, "error"), (move, "unknown"))
     both = line((pause, "executed"), (move, "unknown"))
     assert "Contained: Bastion paused" in both and "didn't confirm" in both
+    assert "asked to move" in both                        # it can't have moved it
+    offered = ActionResponse(action="disable_launch_item", status="executed",
+                             follow_up_approval_id="a1")
+    inc.responses = [offered]
+    assert "Deleting it for good is waiting" in response_line(inc)
     assert "Nothing was" not in line((pause, "undone"))   # contained, then undone by hand
 
 

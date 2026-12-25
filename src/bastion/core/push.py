@@ -78,6 +78,8 @@ _ACTION_WORDS = {"suspend_process": "paused the program",
 _ASK_WORDS = {"suspend_process": "pause the program",
               "quarantine_file": "move the file to quarantine",
               "disable_launch_item": "disable the startup item"}
+# With no answer from the Mac. A quarantine can only have been asked for, never run.
+_UNSURE_WORDS = {**_ACTION_WORDS, "quarantine_file": "asked to move the file to quarantine"}
 
 
 def response_line(inc: Incident) -> str:
@@ -88,7 +90,7 @@ def response_line(inc: Incident) -> str:
     reverted = [r for r in inc.responses if r.status in ("undone", "deleted")]
     unsure = [r for r in inc.responses if r.status in ("unknown", "no_record")]
     if unsure:
-        what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in unsure)
+        what = " and ".join(_UNSURE_WORDS.get(r.action, r.action) for r in unsure)
         rest = [r for r in inc.responses
                 if r.status in ("executed", "pending_approval", "shadow", "undone", "deleted")]
         first = response_line(inc.model_copy(update={"responses": rest})) + " " if rest else ""
@@ -100,6 +102,8 @@ def response_line(inc: Incident) -> str:
     if done:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in done)
         parts.append(f"Contained: Bastion {what}. You can undo this in the console.")
+        if any(r.follow_up_approval_id for r in done):
+            parts.append("Deleting it for good is waiting for your decision there.")
     if shadow:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in shadow)
         parts.append(f"Shadow mode: Bastion would have {what}. Nothing was changed.")
