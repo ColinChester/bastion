@@ -7,6 +7,7 @@ queries in-process, so these tests exercise the real loop without network access
 from __future__ import annotations
 
 import time
+from datetime import datetime
 
 import httpx
 import pytest
@@ -493,6 +494,63 @@ def test_cost_accounting():
     # Haiku 5.5 long-prompt tier, and unknown models priced as the most expensive
     assert cost_usd(s, "claude-haiku-5-5", Usage(200_000, 0)) == pytest.approx(0.10)
     assert cost_usd(s, "mystery-model", Usage(1_000_000, 0)) == pytest.approx(4.0)
+
+
+def test_push_and_digest_say_when_analysis_has_stopped(env):
+    """A rejected API key went unnoticed for three weeks: no push and no digest (issue 61)."""
+    start_at_zero(env)
+    broken = {"on": True}
+    script = standard_script()
+
+    def model(*args, **kw):
+        if broken["on"]:
+            raise ModelError("AuthenticationError: Error code: 401 - invalid x-api-key req_1")
+        return script(*args, **kw)
+
+    env["settings"].digest_time = "00:00"
+    w, _ = worker(env, model)
+    env["core"].set_state("last_digest_date", w_today := datetime.now(env["core"].tz)
+                          .date().isoformat())
+    waits, wait = [], 15
+    for _ in range(worker_mod.DOWN_AFTER - 1):
+        waits.append(wait := w.step(wait))
+    assert waits[:3] == [30, 60, 120] and max(waits) == 600
+    assert env["pushes"] == []                       # a short outage stays quiet
+    w.step(600)
+    w.step(600)
+    [push] = env["pushes"]                           # once a day, not once a pass
+    body = push.content.decode()
+    assert push.headers["Title"] == "Bastion: analysis has stopped"
+    assert "API key was rejected" in body and "req_1" not in body
+    title, body = digest_text(env["core"], None, env["settings"], problem=w._problem)
+    assert title == "Bastion daily: analysis has stopped" and "Nothing was analysed" in body
+    again, _ = worker(env, model)                    # a restart doesn't forget it
+    assert again._problem == w._problem and again._failures == w._failures
+    broken["on"] = False
+    assert w.step(600) == env["settings"].poll_seconds and w._problem == ""
+    assert worker(env, model)[0]._problem == ""
+    assert w_today == env["core"].get_state("down_notice_date")
+
+
+@pytest.mark.parametrize("exc,words", [
+    (EdgeError("x"), "can't reach bastiond"),
+    (ModelError("PermissionDeniedError: sk-x"), "API key was rejected"),
+    (ModelError("BadRequestError: Your Credit balance is too low"), "out of credit"),
+    (ModelError("APIConnectionError: sk-x"), "isn't answering"),
+    (ValueError("AuthenticationError: sk-x"), "unexpected error"),
+])
+def test_outage_reason_is_plain_and_never_the_raw_error(exc, words):
+    text = worker_mod._explain(exc)
+    assert words in text and "sk-x" not in text
+
+
+def test_digest_is_sent_while_triage_is_failing(env, monkeypatch):
+    w, _ = worker(env, standard_script())
+    sent = []
+    monkeypatch.setattr(w, "run_once", lambda: (_ for _ in ()).throw(ModelError("x")))
+    monkeypatch.setattr(w, "maybe_digest", lambda: sent.append(1))
+    w.step(15)
+    assert sent == [1]
 
 
 def test_failed_ack_does_not_skip_the_push(env, monkeypatch):

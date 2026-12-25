@@ -119,13 +119,14 @@ def response_line(inc: Incident) -> str:
 
 
 def digest_text(store: CoreStore, status: dict | None, settings: Settings,
-                now_ms: int | None = None) -> tuple[str, str]:
-    """(title, body) for the daily digest. Counts and headlines only."""
+                now_ms: int | None = None, problem: str = "") -> tuple[str, str]:
+    """(title, body) for the daily digest. Counts and headlines only. `problem` says why
+    triage isn't working, if it isn't."""
     now_ms = now_ms or int(time.time() * 1000)
     since = now_ms - 86_400_000
     counts = store.verdict_counts(since)
     total = sum(counts.values())
-    lines = []
+    lines = [f"⚠ Analysis has stopped. {problem}"] if problem else []
     aside = store.set_aside_count(since)
     flagged = store.to_review(since)
     if total:
@@ -137,7 +138,8 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
         if len(flagged) > 5:
             lines.append(f"• and {len(flagged) - 5} more")
     else:
-        lines.append("No detections in the last 24 hours.")
+        lines.append("Nothing was analysed in the last 24 hours." if problem
+                     else "No detections in the last 24 hours.")
     if aside:
         lines.append(f"⚠ {aside} could not be analysed; look at them in the console.")
     if status:
@@ -156,6 +158,9 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     lines.append(f"Model spend: ${store.spend_since(since):.2f} in the last 24 h, "
                  f"${store.spend_month(now_ms):.2f} of ${settings.monthly_cap_usd:.0f} "
                  "this month.")
-    title = (f"Bastion daily: {len(flagged)} to review" if flagged
-             else "Bastion daily: all quiet")
+    if problem:
+        title = "Bastion daily: analysis has stopped"
+    else:
+        title = (f"Bastion daily: {len(flagged)} to review" if flagged
+                 else "Bastion daily: all quiet")
     return title, "\n".join(lines)

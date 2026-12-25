@@ -11,6 +11,8 @@ Delivery rules:
   happened. It is looked up, never sent again.
 - When a daily or monthly spend cap is hit, triage pauses (one push says so) and resumes
   when the period rolls over.
+- When triage keeps failing (rejected API key, provider or bastiond unreachable), a push says
+  so once a day and the daily digest still goes out, so silence never means "all quiet".
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ log = logging.getLogger(__name__)
 TRIAGE_FROM = "triage_from_ms"
 LAST_DIGEST = "last_digest_date"
 CAP_NOTICE = "cap_notice_date"
+DOWN_NOTICE = "down_notice_date"
+DOWN_STATE = "down_state"        # [failed passes in a row, why], kept across restarts
 
 BATCH = 10                     # detections handled per pass
 PAGE = 100                     # the most the edge API returns at once
@@ -49,6 +53,7 @@ DEDUP_MS = 10 * 60_000         # how far back the executor reuses an earlier act
 SETTLE_DAYS = 7                # stop looking after this; the action stays "unknown"
 PUSH_RETRY_MS = (60_000, 300_000, 900_000, 3_600_000)
 MAX_PUSH_ATTEMPTS = 24
+DOWN_AFTER = 8                 # failed passes in a row; with the backoff, about 35 minutes awake
 
 
 class GatewayClient:
@@ -69,6 +74,20 @@ class GatewayClient:
         resp = self._http.post("/follow-up", json={"action_id": action_id, "reason": reason})
         resp.raise_for_status()
         return resp.json()
+
+
+def _explain(exc: Exception) -> str:
+    """Why triage fails, in words fit for a push (the exception's own text may not be)."""
+    text = str(exc)
+    if isinstance(exc, EdgeError):
+        return "The agents can't reach bastiond on the Mac."
+    if not isinstance(exc, ModelError):
+        return "An unexpected error keeps stopping it; see the core container's log."
+    if text.startswith(("AuthenticationError", "PermissionDeniedError")):
+        return "The Anthropic API key was rejected. Put a new one in deploy/.env."
+    if "credit balance" in text.lower():
+        return "The Anthropic account is out of credit."
+    return "The model provider isn't answering."
 
 
 def _reaches_back(records: list[dict], key: str, limit: int, since_ms: int) -> bool:
@@ -104,6 +123,27 @@ class Worker:
         self.gateway = gateway
         self._push_pause_until = 0
         self._push_retry_at: dict[str, int] = {}
+        # passes in a row that failed, and why once there have been DOWN_AFTER of them
+        self._failures, self._problem = json.loads(store.get_state(DOWN_STATE) or '[0, ""]')
+
+    def _triage_failed(self, exc: Exception) -> None:
+        self._failures += 1
+        if self._failures >= DOWN_AFTER:
+            self._problem = _explain(exc)
+        self.store.set_state(DOWN_STATE, json.dumps([self._failures, self._problem]))
+        if not self._problem:
+            return
+        today = datetime.now(self.store.tz).date().isoformat()
+        if self.store.get_state(DOWN_NOTICE) != today and self.pusher.send(
+                "Bastion: analysis has stopped",
+                f"{self._problem} Detections are still recorded and wait until this is fixed.",
+                priority="high", tags="warning", click=self.s.console_url):
+            self.store.set_state(DOWN_NOTICE, today)
+
+    def _triage_worked(self) -> None:
+        if self._failures:
+            self._failures, self._problem = 0, ""
+            self.store.set_state(DOWN_STATE, '[0, ""]')
 
     def _push_incident(self, inc: Incident, *, settled: bool = False) -> None:
         if not self.pusher.enabled:
@@ -403,7 +443,7 @@ class Worker:
             status = self.edge.query("status")
         except EdgeError:
             status = None
-        title, body = digest_text(self.store, status, self.s)
+        title, body = digest_text(self.store, status, self.s, problem=self._problem)
         if not self.pusher.send(title, body, priority="low", tags="shield",
                                 click=self.s.console_url):
             self._push_retry_at[LAST_DIGEST] = now_ms + PUSH_RETRY_MS[0]
@@ -412,21 +452,34 @@ class Worker:
         self._push_retry_at.pop(LAST_DIGEST, None)
         return True
 
+    def step(self, backoff: int) -> int:
+        """One pass of the loop. Returns how many seconds to wait before the next."""
+        try:
+            self.run_once()
+            self._triage_worked()
+            wait = self.s.poll_seconds
+        except Exception as exc:
+            wait = min(max(backoff * 2, 30), 600)
+            if isinstance(exc, (EdgeError, ModelError)):
+                log.warning("%s; retrying in %d s", exc, wait)
+            else:
+                log.exception("unexpected error in triage loop; retrying in %d s", wait)
+            try:
+                self._triage_failed(exc)
+            except sqlite3.Error:
+                log.warning("could not record that triage is failing", exc_info=True)
+        try:   # also when triage failed: a missing digest looks like a quiet day
+            self.maybe_digest()
+        except Exception:
+            log.exception("sending the daily digest failed")
+        return wait
+
     def run_forever(self) -> None:
         log.info("bastion core started: agents=%s warden=%s edge=%s", self.s.agent_model,
                  self.s.warden_model, self.s.edge_url)
         backoff = self.s.poll_seconds
         while True:
-            try:
-                self.run_once()
-                self.maybe_digest()
-                backoff = self.s.poll_seconds
-            except (EdgeError, ModelError) as exc:
-                backoff = min(max(backoff * 2, 30), 600)
-                log.warning("%s; retrying in %d s", exc, backoff)
-            except Exception:
-                backoff = min(max(backoff * 2, 30), 600)
-                log.exception("unexpected error in triage loop; retrying in %d s", backoff)
+            backoff = self.step(backoff)
             try:
                 self.store.set_state("heartbeat_ms", str(int(time.time() * 1000)))
             except sqlite3.Error:

@@ -338,6 +338,7 @@ def test_keychain_and_temp_exclusions_are_tied_to_install_locations():
 HIDDEN = "Binary Executed From a Hidden Folder in the Home Directory"
 # One program for every dot-folder the rule excludes.
 HIDDEN_PROGRAMS = [
+    ".t3/tools/cloudflared/2026.1/cloudflared",
     ".nvm/versions/node/v24.1.0/bin/node", ".npm/_npx/1a2b/node_modules/.bin/tool",
     ".bun/bin/bun", ".deno/bin/deno", ".cargo/bin/cargo",
     ".rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc",
@@ -538,3 +539,37 @@ def test_admin_and_security_tool_variants():
     assert fires(tool, ex("/bin/launchctl",
                           "launchctl kill SIGKILL system/com.northpolesec.santa.daemon"))
     assert not fires(tool, ex("/bin/launchctl", "launchctl print system/com.bastion.bastiond"))
+
+
+BUNDLE = ("/Users/colin/.local/share/claude/versions/bundles/2.1.402@1.2/claude.app/"
+          "Contents/MacOS/claude")
+AGY_PROBE = "security find-generic-password -s antigravity.plugins -wa agy-keychain-probe"
+
+
+@pytest.mark.parametrize("parent,cmd,alerts", [
+    (BUNDLE, CLAUDE_READ, False),
+    (BUNDLE, 'security find-generic-password -a colin -w -s "Claude Code" ', False),
+    ("/Users/colin/.local/share/claude/versions/2.1.402", CLAUDE_READ, False),
+    (BUNDLE, "security find-generic-password -w -s Claude Code Backup", True),   # another item
+    (BUNDLE, "security find-generic-password -w -s Chrome Safe Storage", True),
+    (BUNDLE, 'security dump-keychain -d -s "Claude Code"', True),
+    (BUNDLE, 'security find-generic-password -w -s "Chrome Safe Storage" -s "Claude Code"', True),
+    (BUNDLE, "security find-internet-password -w -s example.com -s Claude Code", True),
+    ("/Users/colin/Downloads/bundles/2.1.402@1.2/claude.app/Contents/MacOS/claude", CLAUDE_READ,
+     True),
+    ("/Users/colin/.local/bin/agy", AGY_PROBE, False),
+    ("/Users/colin/.local/bin/agy", "/usr/bin/" + AGY_PROBE + " ", False),
+    ("/Users/colin/.local/bin/agy", "security find-generic-password -wa Chrome", True),
+    ("/Users/colin/Downloads/agy", AGY_PROBE, True),
+])
+def test_newer_claude_code_and_antigravity_keychain_reads(parent, cmd, alerts):
+    """250 of the 513 detections waiting on Dec 25 (issue 61)."""
+    assert bool(fires(KEYCHAIN, ex("/usr/bin/security", cmd, platform=1,
+                                   parent_path=parent))) == alerts
+
+
+def test_t3_code_tools_are_known():
+    rule = "Binary Executed From a Hidden Folder in the Home Directory"
+    assert not fires(rule, ex("/Users/colin/.t3/tools/cloudflared/2026.1/cloudflared", "x"))
+    assert fires(rule, ex("/Users/colin/.t3x/tools/cloudflared", "x"))
+    assert fires(rule, ex("/Users/colin/.hidden/.t3/x", "x"))

@@ -46,6 +46,7 @@ detection:
       - '^/Users/[^/]+/\.windsurf/'
       - '^/Users/[^/]+/\.codeium/'
       - '^/Users/[^/]+/\.codex/'
+      - '^/Users/[^/]+/\.t3/'               # T3 Code: its tunnel, and worktrees with a .venv
       - '^/Users/[^/]+/\.copilot/'
       - '^/Users/[^/]+/\.claude/'
       - '^/Users/[^/]+/\.continuum/'
