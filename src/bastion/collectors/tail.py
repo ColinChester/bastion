@@ -47,7 +47,8 @@ class FileTailer:
             st = os.stat(self.path)
         except FileNotFoundError:
             return []
-        inode, offset = self.store.get_checkpoint(self.name)
+        inode, saved = self.store.get_checkpoint(self.name)
+        offset = saved
         if inode is None and self.start_at_end_if_new:
             # First run: don't replay an existing multi-megabyte log as "new" events.
             self.store.set_checkpoint(self.name, st.st_ino, st.st_size)
@@ -58,7 +59,8 @@ class FileTailer:
             self._buf = b""
             self._skipping = False
         if st.st_size == offset:
-            if inode != st.st_ino:
+            if (inode, saved) != (st.st_ino, offset):
+                # Keep the reset, or a log that grows past the old offset loses its start.
                 self.store.set_checkpoint(self.name, st.st_ino, offset)
             return []
         with open(self.path, "rb") as fh:

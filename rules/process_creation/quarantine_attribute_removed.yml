@@ -20,16 +20,16 @@ detection:
     CommandLine|re: '\s-[a-z]*d'
   clear_all:
     CommandLine|re: '\s-[a-z]*c'
+  # Each updater is excluded only for clearing its own app, as the only target (issue 57)
   filter_chrome_updater:
-    # GoogleUpdater unpacks Chrome and runs its .keystone_install script, which clears
-    # quarantine on the new bundle.
-    ParentCommandLine|contains|all:
-      - '/com.google.GoogleUpdater.'
-      - '/.keystone_install'
-    CommandLine|contains: '/Applications/Google Chrome.app'
+    # GoogleUpdater unpacks Chrome into the temp folder and runs its .keystone_install
+    # script, which clears quarantine on the new bundle.
+    ParentImage: '/bin/bash'
+    ParentCommandLine|re: '^/bin/bash -p (?:/private)?/var/folders/[^/\s]+/[^/\s]+/T/com\.google\.GoogleUpdater\.[^/\s]+/\.keystone_install\s'
+    CommandLine|re: '^(?:/usr/bin/)?xattr (?:-d -r|-dr) com\.apple\.quarantine "?/Applications/Google Chrome\.app"?\s*$'
   filter_firefox_updater:
     ParentImage: '/Applications/Firefox.app/Contents/MacOS/updater.app/Contents/MacOS/org.mozilla.updater'
-    CommandLine|contains: '/Applications/Firefox.app'
+    CommandLine|re: '^(?:/usr/bin/)?xattr (?:-d -r|-dr) com\.apple\.quarantine "?/Applications/Firefox\.app"?\s*$'
   condition: image and (remove_quarantine or clear_all) and not 1 of filter_*
 falsepositives:
   - Running an unsigned open-source tool you trust (e.g. an emulator build)

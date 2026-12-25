@@ -45,6 +45,23 @@ def test_tail_handles_rotation(tmp_path, store):
     assert t.read_available() == ["after"]
 
 
+def test_tail_reads_every_line_after_the_log_is_emptied_in_place(tmp_path, store):
+    """Emptied in place, then refilled past the old offset (issue 57)."""
+    f = tmp_path / "log"
+    f.write_text("")
+    t = FileTailer(str(f), "x", store)
+    t.read_available()
+    with f.open("a") as fh:
+        fh.write("before\n")
+    assert t.read_available() == ["before"]
+    os.truncate(f, 0)
+    assert t.read_available() == []
+    with f.open("a") as fh:
+        fh.write("first line\nsecond line\n")
+    assert t.read_available() == ["first line", "second line"]
+    assert t.read_available() == []
+
+
 def test_tail_missing_file(tmp_path, store):
     assert FileTailer(str(tmp_path / "nope"), "x", store).read_available() == []
 

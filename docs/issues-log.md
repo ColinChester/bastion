@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 57 | 2026-12-25 | Detection, Agents | Working folder and unsigned programs' history missing for the analyst, lines lost from an emptied log, `bash -c "…" -` read as a stdin script, four rules' exclusions matched a name or part of a path | fixed |
 | 56 | 2026-12-25 | Actions, Install | Quarantine swap message, deny/approve race, five Cedar protected paths missing, setup mode message, Tailscale fallback, `.dockerignore`, edge token file mode and script cleanup | fixed |
 | 55 | 2026-12-25 | Core | Lost pushes on ntfy outage, re-asked denied deletes, hidden state DB errors, short gateway token fallback, follow-up limit, bad edge JSON, digest label and tool text | fixed |
 | 54 | 2026-12-25 | Actions | A containment that timed out was reported as "nothing was done" | fixed |
@@ -67,6 +68,46 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 57. Detection fixes from code audit
+
+**Symptom.** Four issues in what Bastion records, detects and shows the analyst:
+- The working folder was missing from every process the analyst saw, and
+  `get_binary_history` never found the baseline entry of an unsigned program.
+- After a log was emptied in place, its first new lines could be skipped.
+- `bash -c "…" -` next to a `curl` was reported as a download piped into a shell.
+- Exclusions in *Binary Executed From a Hidden Folder*, *LaunchAgent or LaunchDaemon
+  Property List Written*, *New LaunchAgent, LaunchDaemon or Login Item* and *Quarantine
+  Attribute Removed* also covered other programs: they matched a folder name anywhere in the
+  path, a vendor's prefix on any plist or label, or an updater's name anywhere in a command.
+
+**Cause.** `edge_api.brief` read `process.cwd`, but events store `process.working_directory`,
+and `binary_history` looked up an empty team where the engine files `unsigned`. `FileTailer`
+restarted at 0 when it saw the empty file but didn't save that, so a log that had grown past
+the old offset by the next poll was read from the middle. `_reads_stdin` took a `-` or `-s`
+anywhere as an option, even after `-c` code, where it is an argument to that code. The rule
+exclusions had the weakness fixed in #52.
+
+**Fix.** Read the right field and look up the same key the engine writes. Saved the reset
+offset. `_reads_stdin` stops at the `-c` code (also `-lc` and similar), and still counts a
+`-s` or `-` before it. Tied the exclusions to install locations:
+- Tool and editor dot-folders count only directly under a home folder.
+- Apple's launch items count only in Apple's system folders. Those of Bastion, osquery, Santa
+  and BlockBlock count only at their own plist paths, and for a new item only if it runs that
+  tool's own program. Zoom's updater has its own agents' file names.
+- The Chrome and Firefox updaters are excluded only for clearing quarantine on their own app
+  as the only target, and Chrome's only from its script in the temp folder.
+
+A tool update that adds a new launch item will alert once; add its path to the filter.
+
+Test: `test_analyst_sees_the_working_folder`, `test_binary_history_finds_the_baseline_entry`,
+`test_tail_reads_every_line_after_the_log_is_emptied_in_place`,
+`test_code_given_with_c_is_not_stdin`, `test_c_elsewhere_does_not_hide_a_stdin_read`,
+`test_known_dot_folders_are_excluded_only_directly_under_home`,
+`test_known_launch_plists_are_excluded_only_where_they_are_installed`,
+`test_known_launch_items_are_excluded_only_where_they_are_installed`,
+`test_vendor_names_in_other_launch_folders_still_fire`,
+`test_quarantine_exclusions_are_only_for_the_browsers_own_update`.
 
 ## 56. Executor, policy and setup script fixes from code audit
 

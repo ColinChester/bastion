@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -90,7 +91,7 @@ CASES = [
      ex("/usr/bin/sqlite3", "sqlite3 notes.db .tables", platform=1)),
     ("LaunchAgent or LaunchDaemon Property List Written",
      fs("/Users/colin/Library/LaunchAgents/com.update.helper.plist"),
-     fs("/Users/colin/Library/LaunchAgents/com.apple.something.plist")),
+     fs("/Library/Apple/System/Library/LaunchDaemons/com.apple.XProtect.daemon.scan.plist")),
     ("Shell Startup File Modified",
      fs("/Users/colin/.zshrc", "UPDATED"),
      fs("/Users/colin/.zsh_history", "UPDATED")),
@@ -101,7 +102,7 @@ CASES = [
      norm(oq("launchd", {"path": "/Users/colin/Library/LaunchAgents/com.update.helper.plist",
                          "name": "com.update.helper.plist", "label": "com.update.helper",
                          "program": "/Users/colin/.x/agent"})),
-     norm(oq("launchd", {"path": "/Library/LaunchAgents/com.apple.foo.plist",
+     norm(oq("launchd", {"path": "/System/Library/LaunchAgents/com.apple.foo.plist",
                          "name": "com.apple.foo.plist", "label": "com.apple.foo",
                          "program": "/usr/libexec/foo"}))),
 ]
@@ -332,6 +333,168 @@ def test_keychain_and_temp_exclusions_are_tied_to_install_locations():
                  "/usr/local/Homebrew/Library/Homebrew/brew.sh"):
         assert not fires(temp, ex("/private/tmp/brew-build/cc", parent_path=brew))
         assert fires(temp, ex("/private/tmp/brew-build/cc", parent_path="/Users/Shared" + brew))
+
+
+HIDDEN = "Binary Executed From a Hidden Folder in the Home Directory"
+# One program for every dot-folder the rule excludes.
+HIDDEN_PROGRAMS = [
+    ".nvm/versions/node/v24.1.0/bin/node", ".npm/_npx/1a2b/node_modules/.bin/tool",
+    ".bun/bin/bun", ".deno/bin/deno", ".cargo/bin/cargo",
+    ".rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc",
+    ".conda/envs/x/bin/python3.12", ".anaconda/bin/python3.12",
+    ".pyenv/versions/3.12.1/bin/python3.12", ".local/bin/uv",
+    ".gradle/jdks/jdk-21/Contents/Home/bin/java", ".m2/wrapper/dists/maven/bin/mvnd",
+    ".sdkman/candidates/java/21/bin/java", ".swiftpm/bin/tool", ".android/cache/adb",
+    ".dotnet/dotnet", ".nuget/packages/ilcompiler/10.0.14/tools/ilc", ".cache/uv/env/bin/ruff",
+    ".config/tool/bin/tool", ".docker/cli-plugins/docker-buildx", ".orbstack/bin/orb",
+    ".vscode/extensions/x/bin/server", ".vscode-shared/bin/tool", ".windsurf/extensions/x/bin/y",
+    ".codeium/bin/language_server", ".codex/bin/codex", ".copilot/bin/copilot",
+    ".claude/local/claude", ".continuum/bin/tool", ".lemminx/lemminx-osx", ".redhat/bin/tool",
+    ".eclipse/bin/tool", ".p2/pool/plugins/jre/bin/java",
+]
+
+
+@pytest.mark.parametrize("program", HIDDEN_PROGRAMS, ids=lambda p: p.split("/")[0])
+def test_known_dot_folders_are_excluded_only_directly_under_home(program):
+    assert not fires(HIDDEN, ex(f"/Users/colin/{program}"))
+    assert fires(HIDDEN, ex(f"/Users/colin/.hidden/{program}"))
+
+
+def _filter_values(rule: str, field: str) -> list[str]:
+    """Every value the rule's filters list for one field."""
+    out = []
+    for name, body in yaml.safe_load((RULES_DIR / rule).read_text())["detection"].items():
+        for part in (body if isinstance(body, list) else [body]) if "filter" in name else []:
+            for key, values in part.items():
+                if key.split("|")[0] == field:
+                    out += values if isinstance(values, list) else [values]
+    return out
+
+
+def test_every_excluded_dot_folder_has_a_benign_case():
+    folders = _filter_values("process_creation/exec_from_hidden_home_folder.yml", "Image")
+    assert len(folders) == len(HIDDEN_PROGRAMS)
+    for pattern in folders:
+        assert any(re.match(pattern, f"/Users/colin/{p}") for p in HIDDEN_PROGRAMS), pattern
+
+
+PLIST = "LaunchAgent or LaunchDaemon Property List Written"
+ITEM = "New LaunchAgent, LaunchDaemon or Login Item"
+SANTA = "/Applications/Santa.app/Contents/MacOS"
+XPROTECT = "/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/MacOS/XProtect"
+# plist -> what it runs, as osquery reports it, for each launch item both rules exclude
+LAUNCH_ITEMS = {
+    "/System/Library/LaunchDaemons/com.apple.airportd.plist": "/usr/libexec/airportd",
+    "/Library/Apple/System/Library/LaunchDaemons/com.apple.XProtect.daemon.scan.plist": XPROTECT,
+    "/System/Library/LaunchAgents/com.apple.Finder.plist":
+        "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+    "/Library/Apple/System/Library/LaunchAgents/com.apple.XProtect.agent.scan.plist": XPROTECT,
+    "/Library/LaunchDaemons/com.bastion.bastiond.plist":
+        "/opt/bastion/venv/bin/bastiond --config /Library/Application Support/Bastion/config.toml",
+    "/Library/LaunchDaemons/io.osquery.agent.plist":
+        "/opt/osquery/lib/osquery.app/Contents/MacOS/osqueryd "
+        "--flagfile=/var/osquery/osquery.flags",
+    "/Library/LaunchAgents/com.northpolesec.santa.plist": f"{SANTA}/Santa --syslog",
+    "/Library/LaunchDaemons/com.northpolesec.santa.bundleservice.plist":
+        f"{SANTA}/santabundleservice --syslog",
+    "/Library/LaunchDaemons/com.northpolesec.santa.metricservice.plist":
+        f"{SANTA}/santametricservice --syslog",
+    "/Library/LaunchDaemons/com.northpolesec.santa.syncservice.plist":
+        f"{SANTA}/santasyncservice --syslog",
+    "/Library/LaunchDaemons/com.objective-see.blockblock.plist":
+        "/Library/Objective-See/BlockBlock/BlockBlock.app/Contents/MacOS/BlockBlock",
+}
+ZOOM_PLISTS = [
+    "/Library/LaunchAgents/us.zoom.updater.plist",
+    "/Library/LaunchAgents/us.zoom.updater.login.check.plist",
+    "/Users/colin/Library/LaunchAgents/us.zoom.updater.gui.501.app.terminate.update.plist",
+]
+
+
+def item(path, program):
+    label = path.rsplit("/", 1)[-1].removesuffix(".plist")
+    return norm(oq("launchd", {"path": path, "label": label, "program": "",
+                               "program_arguments": program}))
+
+
+@pytest.mark.parametrize("path", [*LAUNCH_ITEMS, *ZOOM_PLISTS], ids=lambda p: p.rsplit("/", 1)[-1])
+def test_known_launch_plists_are_excluded_only_where_they_are_installed(path):
+    name = path.rsplit("/", 1)[-1]
+    assert not fires(PLIST, fs(path))
+    for other in (f"/Users/colin/Library/LaunchAgents/x/{name}",
+                  f"/Users/Shared/x/Library/LaunchAgents/{name}",
+                  path.replace(name, f"x{name}"),
+                  f"/Users/colin/{name}/Library/LaunchAgents/other.plist"):
+        assert fires(PLIST, fs(other)), other
+
+
+@pytest.mark.parametrize("path", LAUNCH_ITEMS, ids=lambda p: p.rsplit("/", 1)[-1])
+def test_known_launch_items_are_excluded_only_where_they_are_installed(path):
+    name, program = path.rsplit("/", 1)[-1], LAUNCH_ITEMS[path]
+    assert not fires(ITEM, item(path, program))
+    assert fires(ITEM, item(f"/Users/colin/Library/LaunchAgents/{name}", program))
+    if not name.startswith("com.apple."):
+        # the real plist path, running something else
+        for other in ("/Users/colin/.x/agent", "/private/tmp" + program,
+                      program.split(" ")[0] + "-x"):
+            assert fires(ITEM, item(path, other)), other
+
+
+def test_vendor_names_in_other_launch_folders_still_fire():
+    for name in ("com.apple.softwareupdate.agent", "com.bastion.helper", "io.osquery.helper",
+                 "com.northpolesec.santa.helper", "com.objective-see.helper"):
+        for folder in ("/Users/colin/Library/LaunchAgents", "/Library/LaunchAgents",
+                       "/Library/LaunchDaemons"):
+            assert fires(PLIST, fs(f"{folder}/{name}.plist")), (folder, name)
+            assert fires(ITEM, item(f"{folder}/{name}.plist", "/Users/colin/.x/agent"))
+    assert fires(PLIST, fs("/Users/colin/Library/LaunchAgents/us.zoom.updater.helper.plist"))
+
+
+def test_every_excluded_launch_plist_has_a_benign_case():
+    paths = [*LAUNCH_ITEMS, *ZOOM_PLISTS]
+    for rule in ("file_event/launch_plist_written.yml", "persistence/new_persistence_item.yml"):
+        values = _filter_values(rule, "TargetFilename")
+        assert values
+        for v in values:
+            assert any(p.startswith(v) or (v.startswith("^") and re.match(v, p))
+                       for p in paths), (rule, v)
+
+
+QUARANTINE = "Quarantine Attribute Removed From a File"
+UNPACK = "/var/folders/zt/x/T/com.google.GoogleUpdater.GoogleUpdater_chrome_Unpacker.HXkM7x"
+KEYSTONE = (f'/bin/bash -p {UNPACK}/.keystone_install {UNPACK} "/Applications/Google Chrome.app" '
+            "156.0.8078.80")
+MOZILLA = "/Applications/Firefox.app/Contents/MacOS/updater.app/Contents/MacOS/org.mozilla.updater"
+CHROME_CLEAR = 'xattr -d -r com.apple.quarantine "/Applications/Google Chrome.app"'
+FIREFOX_CLEAR = "/usr/bin/xattr -dr com.apple.quarantine /Applications/Firefox.app"
+
+
+def _xattr(cmd, parent, parent_cmd):
+    return ex("/usr/bin/xattr", cmd, platform=1, parent_path=parent, parent_cmdline=parent_cmd)
+
+
+def test_browser_updaters_clearing_their_own_app_stay_quiet():
+    for cmd in (CHROME_CLEAR, CHROME_CLEAR + " ", CHROME_CLEAR.replace('"', "")):
+        for parent_cmd in (KEYSTONE, KEYSTONE.replace("/var/", "/private/var/")):
+            assert not fires(QUARANTINE, _xattr(cmd, "/bin/bash", parent_cmd))
+    assert not fires(QUARANTINE, _xattr(FIREFOX_CLEAR, MOZILLA, MOZILLA + " 3 /x"))
+
+
+@pytest.mark.parametrize("cmd,parent,parent_cmd", [
+    # the updater's names somewhere in another command
+    (CHROME_CLEAR, "/bin/bash",
+     "/bin/bash /private/tmp/com.google.GoogleUpdater.x/.keystone_install"),
+    (CHROME_CLEAR, "/bin/bash", f"/bin/bash /Users/colin/x.sh {KEYSTONE}"),
+    (CHROME_CLEAR, "/Users/colin/Downloads/x", KEYSTONE),
+    # another app, on its own or beside the browser
+    (CHROME_CLEAR + " /Users/colin/Downloads/x.app", "/bin/bash", KEYSTONE),
+    (CHROME_CLEAR.replace("/Applications", "/private/tmp/Applications"), "/bin/bash", KEYSTONE),
+    (FIREFOX_CLEAR + " /Users/colin/Downloads/x.app", MOZILLA, MOZILLA),
+    (FIREFOX_CLEAR.replace("/Applications", "/private/tmp/Applications"), MOZILLA, MOZILLA),
+    (FIREFOX_CLEAR, "/private/tmp" + MOZILLA, MOZILLA),
+])
+def test_quarantine_exclusions_are_only_for_the_browsers_own_update(cmd, parent, parent_cmd):
+    assert fires(QUARANTINE, _xattr(cmd, parent, parent_cmd))
 
 
 def test_any_downloads_folder_counts():
