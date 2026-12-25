@@ -52,7 +52,7 @@
     class: file
     activity_id: 2
     process: {pid: 5120, path: /Applications/OrbStack.app/Contents/MacOS/xbin/docker-tools,
-              cmd_line: "docker context ls --format {{json .}}", user: colin}
+              cmd_line: "docker context ls --format {{json .}}"}
     file: {path: /Users/colin/.docker/config.json}
     signing: {platform_binary: "0", team_id: HUAQ24HBR6, signing_id: dev.kdrag0n.MacVirt}
   tools:

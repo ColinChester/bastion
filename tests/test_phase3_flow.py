@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import exec_cols, oq
+from conftest import exec_cols, file_event, oq
 from fastapi.testclient import TestClient
 from softpasskey import SoftPasskey
 from test_core import decision_call, finding_call, standard_script
@@ -97,7 +97,7 @@ def world(cfg, tmp_path):
 
     return {"run": run, "executor": executor, "system": system, "evil": evil, "edge": edge,
             "gateway": gateway, "gw": gw, "pushes": pushes, "settings": settings,
-            "core": core, "signer": signer, "pusher": pusher}
+            "core": core, "signer": signer, "pusher": pusher, "cfg": cfg, "store": store}
 
 
 def test_one_event_two_detections_one_action(world):
@@ -336,11 +336,43 @@ def test_policy_denies_wrong_domain_benign_and_unknown(world):
     assert world["executor"].list_actions() == []
 
 
-def test_targets_come_only_from_the_detection():
-    det = {"subject": {"process": {"pid": 7, "path": "/Users/c/Downloads/x"},
-                       "file": {"path": "/Users/c/.ssh/id_ed25519"}}}
+def credential_read(world, reader: str) -> dict:
+    """The detection bastiond serves when `reader` (pid 4000) opens an SSH key."""
+    Pipeline(world["cfg"], world["store"]).handle(RawRecord("osquery", file_event(
+        "/Users/colin/.ssh/id_ed25519", reader, pid=4000)))
+    return next(d for d in world["edge"].query("pending")
+                if d["title"].startswith("Credential Store"))
+
+
+@pytest.mark.parametrize("mode", ["shadow", "on"])
+def test_credential_theft_contains_the_program_that_read_the_file(world, mode):
+    """A file detection had no target, so nothing could be contained (issue 51)."""
+    world["executor"].set_mode(mode)
+    det = credential_read(world, str(world["evil"]))
+    got = [world["gw"].propose(Proposal(
+        incident_id="i", detection_id=det["detection_id"], agent="sentry", action=action,
+        verdict="malicious", confidence=0.95)) for action in ("suspend_process",
+                                                              "quarantine_file")]
+    # the reader is the target, never the key it read
+    assert [r["args"] for r in got] == [{"pid": 4000, "path": str(world["evil"])},
+                                        {"path": str(world["evil"])}]
+    assert [r["status"] for r in got] == ["executed" if mode == "on" else "shadow"] * 2
+    assert world["system"].signals == ([(4000, signal.SIGSTOP)] if mode == "on" else [])
+    assert world["evil"].exists() == (mode == "shadow")
+
+
+def test_system_program_that_read_a_secret_is_never_quarantined(world):
+    det = credential_read(world, "/bin/cat")
+    r = world["gw"].propose(Proposal(
+        incident_id="i", detection_id=det["detection_id"], agent="sentry",
+        action="quarantine_file", verdict="malicious", confidence=0.95))
+    assert r["status"] == "denied" and "never-quarantine-system-files" in r["policy_ids"]
+
+
+def test_targets_come_only_from_the_detection(world):
+    det = credential_read(world, "/Users/c/Downloads/x")
     assert derive_args("quarantine_file", det) == {"path": "/Users/c/Downloads/x"}
-    assert derive_args("suspend_process", det) == {"pid": 7, "path": "/Users/c/Downloads/x"}
+    assert derive_args("suspend_process", det) == {"pid": 4000, "path": "/Users/c/Downloads/x"}
     assert derive_args("disable_launch_item", det) is None
     plist = {"subject": {"file": {"path": "/Users/c/Library/LaunchAgents/a.plist"}}}
     assert derive_args("disable_launch_item", plist) == {

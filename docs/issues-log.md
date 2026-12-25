@@ -11,6 +11,8 @@ Status is one of: fixed, mitigated, documented, open.
 | --- | --- | --- | --- | --- |
 | 54 | 2026-12-25 | Actions | A containment that timed out was reported as "nothing was done" | fixed |
 | 53 | 2026-12-25 | Agents | One detection that always failed blocked every newer one | fixed |
+| 52 | 2026-12-25 | Detection | The credential rule and two others trusted a program by part of its path, wherever it was | fixed |
+| 51 | 2026-12-25 | Actions, Agents | File detections could not be contained: the program that touched the file was sent as "parent" | fixed |
 | 50 | 2026-12-21 | Actions, Detection | Three bypasses from a code review: look-alike names escaped suspension, a fake `git` could read SSH keys unflagged, and any local process could deny an approval | fixed |
 | 49 | 2026-11-29 | Detection | Claude Code keychain filter missed the native installer's real path, the desktop app's copy and the quoted item name (40 hits) | fixed |
 | 48 | 2026-11-23 | Agents | First real-API synthetic eval: 47/51 (summaries quoting commands, inconclusive on empty tools, Warden prompt gaps) | fixed |
@@ -114,6 +116,54 @@ Test: `test_failing_detection_is_retried_then_set_aside_without_blocking`,
 `test_model_error_partway_through_counts_against_the_detection`,
 `test_detection_that_cannot_be_saved_is_still_set_aside`,
 `test_console_shows_failing_and_set_aside_detections`.
+## 52. Rule exclusions trusted part of a path, wherever it was
+
+**Symptom.** A repo audit found that the credential-store rule's exclusions for browser
+helpers and for our own security tools also covered programs outside those apps, so an
+unexpected program could read a credential file without a detection.
+
+**Cause.** #50 tied `filter_expected` to install locations, but `filter_helpers` and
+`filter_security_tools` still matched their text anywhere in the path (`Image|contains`), and
+`filter_expected` accepted a browser's or macOS service's name in any of its folders. A check
+of the other rules found the same weakness in three exclusions: the temp-folder rule's for
+Homebrew, and the keychain rule's for the GitHub CLI and for Claude Code.
+
+**Fix.** Each of these exclusions is now tied to where that program is installed: Chrome and
+Firefox to their own app bundles, macOS services to `/System/`, osquery and Bastion to their
+`/opt/` folders, Santa to its app, Homebrew to `/opt/homebrew/` and `/usr/local/Homebrew/`, gh
+to `/opt/homebrew/` and `/usr/local/`, and Claude Code to the home folder. The programs'
+normal behaviour stays quiet, and every program the credential rule excludes has a benign
+test. A browser or gh installed somewhere else will now alert; add its location to the filter.
+Commits `53cbbc8` and the one that follows it (names in `filter_expected`, from review).
+
+Test: `test_expected_programs_reading_credentials_stay_quiet`,
+`test_every_excluded_program_has_a_benign_case`,
+`test_excluded_program_copied_elsewhere_still_fires`,
+`test_keychain_and_temp_exclusions_are_tied_to_install_locations`.
+## 51. File detections could not be contained
+
+**Symptom.** For a detection about a file, such as an unexpected program opening an SSH key,
+the gateway answered "the detection has no target" to both `suspend_process` and
+`quarantine_file`. The analyst was also told that the program which opened the file was the
+"parent" of a process that wasn't shown.
+
+**Cause.** In a file event, OCSF's `actor.process` is the program that touched the file. In a
+process event it is the parent. `edge_api.brief` labelled it "parent" for both, so
+`playbook.derive_args`, which takes its target from `subject.process`, found nothing. The
+synthetic cases and the playbook test were written by hand with a `process`, so they passed.
+
+**Fix.** `brief` sends the actor of a file event as `process`. The target is still the program
+and never the file it touched, and the policy and the executor's checks are unchanged. File
+events from FSEvents, which don't record a program, still have no `process` and no target.
+The tests now build file detections through the real pipeline, and the program and file in each
+synthetic file case are compared with what the edge API sends for the same event. (The cases
+also give the program's signature, which file events don't carry; that isn't compared.)
+Commit `07eb774`.
+
+Test: `test_file_detection_names_the_program_that_touched_the_file`,
+`test_credential_theft_contains_the_program_that_read_the_file`,
+`test_system_program_that_read_a_secret_is_never_quarantined`,
+`test_file_cases_name_the_program_the_way_the_edge_api_does`.
 
 ## 50. Look-alike names, a fake git and an unauthenticated deny
 
