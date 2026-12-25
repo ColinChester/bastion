@@ -70,8 +70,8 @@ rule fired. Find out what actually happened and submit one finding.
 
 What your finding does:
 - Malicious at confidence 0.80 or more can pause the program or disable the startup item \
-automatically (reversibly). Moving a file, and anything suspicious, asks the user first. Benign at 0.75 or more on a low or medium \
-rule closes the case unseen.
+automatically (reversibly). Moving a file, and anything suspicious, asks the user first. \
+Benign at 0.75 or more on a low or medium rule closes the case unseen.
 - You never pick what is contained: the system only acts on the object this detection \
 is about, and only if a separate policy allows it. Actions you may propose: {actions}.
 
