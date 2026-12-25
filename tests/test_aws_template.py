@@ -103,7 +103,7 @@ elif args[:2] == ["cloudformation", "validate-template"]:
         sys.exit(255)
     if {mode!r} == "interrupted":
         import os, signal
-        os.kill(os.getppid(), signal.SIGINT)
+        os.kill(os.getppid(), signal.SIGTERM)
 elif args[:2] == ["cloudformation", "create-stack"]:
     print("arn:aws:cloudformation:us-east-2:111122223333:stack/bastion/id")
 elif args[:2] == ["cloudformation", "wait"]:
