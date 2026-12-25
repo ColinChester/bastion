@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 51 | 2026-12-25 | Actions, Agents | File detections could not be contained: the program that touched the file was sent as "parent" | fixed |
 | 50 | 2026-12-21 | Actions, Detection | Three bypasses from a code review: look-alike names escaped suspension, a fake `git` could read SSH keys unflagged, and any local process could deny an approval | fixed |
 | 49 | 2026-11-29 | Detection | Claude Code keychain filter missed the native installer's real path, the desktop app's copy and the quoted item name (40 hits) | fixed |
 | 48 | 2026-11-23 | Agents | First real-API synthetic eval: 47/51 (summaries quoting commands, inconclusive on empty tools, Warden prompt gaps) | fixed |
@@ -61,6 +62,29 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 51. File detections could not be contained
+
+**Symptom.** For a detection about a file, such as an unexpected program opening an SSH key,
+the gateway answered "the detection has no target" to both `suspend_process` and
+`quarantine_file`. The analyst was also told that the program which opened the file was the
+"parent" of a process that wasn't shown.
+
+**Cause.** In a file event, OCSF's `actor.process` is the program that touched the file. In a
+process event it is the parent. `edge_api.brief` labelled it "parent" for both, so
+`playbook.derive_args`, which takes its target from `subject.process`, found nothing. The
+synthetic cases and the playbook test were written by hand with a `process`, so they passed.
+
+**Fix.** `brief` sends the actor of a file event as `process`. The target is still the program
+and never the file it touched, and the policy and the executor's checks are unchanged. File
+events from FSEvents, which don't record a program, still have no `process` and no target.
+The tests now build file detections through the real pipeline, and each synthetic file case is
+compared with what the edge API sends for the same event.
+
+Test: `test_file_detection_names_the_program_that_touched_the_file`,
+`test_credential_theft_contains_the_program_that_read_the_file`,
+`test_system_program_that_read_a_secret_is_never_quarantined`,
+`test_file_cases_name_the_program_the_way_the_edge_api_does`.
 
 ## 50. Look-alike names, a fake git and an unauthenticated deny
 

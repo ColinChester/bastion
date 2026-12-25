@@ -37,6 +37,13 @@ def exec_cols(path: str, cmdline: str = "", *, team_id: str = "", platform: int 
             "env": "AWS_SECRET_ACCESS_KEY=abc123abc123abc123", "time": "1793480000"}
 
 
+def file_event(target: str, proc: str, *, pid: int = 4242, event_type: str = "open") -> dict:
+    """An Endpoint Security file event: `proc` touched `target`."""
+    return oq("file_events", {"pid": str(pid), "path": proc, "filename": target,
+                              "dest_filename": "", "event_type": event_type,
+                              "time": "1793480000"})
+
+
 def norm(record: dict, source: str = "osquery") -> dict:
     events = Normalizer().normalize(RawRecord(source, record))
     assert len(events) == 1, events
