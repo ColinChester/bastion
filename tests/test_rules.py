@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import exec_cols, norm, oq
 from sigma.collection import SigmaCollection
 
@@ -242,6 +243,76 @@ def test_lookalike_tool_reading_ssh_key_still_fires():
                  "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-remote-https",
                  "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"):
         assert not fires(title, fe(key, "open", proc=real)), real
+
+
+CREDENTIAL = "Credential Store Opened by an Unexpected Process"
+CHROME = "/Applications/Google Chrome.app/Contents"
+CHROME_HELPERS = f"{CHROME}/Frameworks/Google Chrome Framework.framework/Versions/159.0/Helpers"
+METADATA = "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework"
+# Every program the rule excludes, at the path it really runs from.
+EXPECTED_READERS = [
+    "/usr/bin/ssh", "/usr/bin/ssh-agent", "/usr/bin/ssh-add", "/usr/bin/ssh-keygen",
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/opt/homebrew/Cellar/git/2.52.0/libexec/git-core/git-remote-https",
+    "/usr/local/aws-cli/aws", "/opt/homebrew/bin/gcloud",
+    "/opt/homebrew/Cellar/kubernetes-cli/1.35.0/bin/kubectl", "/usr/local/bin/docker",
+    f"{CHROME}/MacOS/Google Chrome",
+    f"{CHROME_HELPERS}/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+    f"{CHROME_HELPERS}/Google Chrome Helper (Renderer).app/Contents/MacOS/"
+    "Google Chrome Helper (Renderer)",
+    f"{CHROME_HELPERS}/Google Chrome Helper (GPU).app/Contents/MacOS/Google Chrome Helper (GPU)",
+    "/Applications/Firefox.app/Contents/MacOS/firefox",
+    "/Applications/Firefox.app/Contents/MacOS/plugin-container.app/Contents/MacOS/"
+    "plugin-container",
+    "/Applications/Firefox.app/Contents/MacOS/gpu-helper.app/Contents/MacOS/Firefox GPU Helper",
+    f"{METADATA}/Support/mds", f"{METADATA}/Support/mds_stores",
+    f"{METADATA}/Versions/A/Support/mdworker_shared",
+    "/System/Library/CoreServices/backupd.bundle/Contents/Resources/backupd",
+    "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+    "/opt/osquery/lib/osquery.app/Contents/MacOS/osqueryd",
+    "/opt/bastion/python/cpython-3.12.16-macos-aarch64-none/bin/python3.12",
+    "/Applications/Santa.app/Contents/MacOS/Santa",
+    "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/XPCServices/"
+    "com.apple.Safari.BrowserDataImportingService.xpc/Contents/MacOS/"
+    "com.apple.Safari.BrowserDataImportingService",
+]
+
+
+@pytest.mark.parametrize("reader", EXPECTED_READERS, ids=lambda p: p.rsplit("/", 1)[-1])
+def test_expected_programs_reading_credentials_stay_quiet(reader):
+    assert not fires(CREDENTIAL, fe("/Users/colin/.ssh/id_ed25519", "open", proc=reader))
+
+
+def test_every_excluded_name_has_a_benign_case():
+    rule = yaml.safe_load(
+        (RULES_DIR / "file_event/credential_file_read_by_unexpected_process.yml").read_text())
+    names = {n.lower() for n in rule["detection"]["filter_expected"]["Image|endswith"]}
+    assert names <= {"/" + p.rsplit("/", 1)[-1].lower() for p in EXPECTED_READERS}
+
+
+@pytest.mark.parametrize("installed", [p for p in EXPECTED_READERS
+                                       if p.startswith(("/Applications/", "/opt/", "/System/"))],
+                         ids=lambda p: p.rsplit("/", 1)[-1])
+def test_excluded_program_copied_elsewhere_still_fires(installed):
+    """An exclusion is for one install location, not for a matching path anywhere (issue 52)."""
+    for root in ("/private/tmp", "/Users/colin/Downloads"):
+        for proc in (root + installed, f"{root}/{installed.rsplit('/', 1)[-1]}"):
+            assert fires(CREDENTIAL, fe("/Users/colin/.ssh/id_ed25519", "open", proc=proc)), proc
+
+
+def test_keychain_and_temp_exclusions_are_tied_to_install_locations():
+    """The same weakness in two other rules (issue 52)."""
+    for gh in ("/opt/homebrew/Cellar/gh/2.108.0/bin/gh", "/usr/local/bin/gh"):
+        assert not fires(KEYCHAIN, ex("/usr/bin/security", GH_READ, platform=1, parent_path=gh))
+        assert fires(KEYCHAIN, ex("/usr/bin/security", GH_READ, platform=1,
+                                  parent_path="/private/tmp" + gh))
+    assert fires(KEYCHAIN, ex("/usr/bin/security", CLAUDE_READ, platform=1,
+                              parent_path=CLAUDE_VSCODE.replace("/Users/colin", "/private/tmp/x")))
+    temp = "Execution From a Temporary or Shared Folder"
+    for brew in ("/opt/homebrew/Library/Homebrew/shims/mac/super/cc",
+                 "/usr/local/Homebrew/Library/Homebrew/brew.sh"):
+        assert not fires(temp, ex("/private/tmp/brew-build/cc", parent_path=brew))
+        assert fires(temp, ex("/private/tmp/brew-build/cc", parent_path="/Users/Shared" + brew))
 
 
 def test_any_downloads_folder_counts():

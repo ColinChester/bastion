@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 52 | 2026-12-25 | Detection | The credential rule and two others trusted a program by part of its path, wherever it was | fixed |
 | 50 | 2026-12-21 | Actions, Detection | Three bypasses from a code review: look-alike names escaped suspension, a fake `git` could read SSH keys unflagged, and any local process could deny an approval | fixed |
 | 49 | 2026-11-29 | Detection | Claude Code keychain filter missed the native installer's real path, the desktop app's copy and the quoted item name (40 hits) | fixed |
 | 48 | 2026-11-23 | Agents | First real-API synthetic eval: 47/51 (summaries quoting commands, inconclusive on empty tools, Warden prompt gaps) | fixed |
@@ -61,6 +62,30 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 52. Rule exclusions trusted part of a path, wherever it was
+
+**Symptom.** A repo audit found that the credential-store rule's exclusions for browser
+helpers and for our own security tools also covered programs outside those apps, so an
+unexpected program could read a credential file without a detection.
+
+**Cause.** #50 tied `filter_expected` to install locations, but `filter_helpers` and
+`filter_security_tools` still matched their text anywhere in the path (`Image|contains`). A
+check of the other rules found the same weakness in three exclusions: the temp-folder rule's
+for Homebrew, and the keychain rule's for the GitHub CLI and for Claude Code.
+
+**Fix.** Each of these exclusions is now anchored to where the program is installed:
+`/Applications/Google Chrome.app/`, `/Applications/Firefox.app/`, `/opt/osquery/`,
+`/opt/bastion/` and `/Applications/Santa.app/` for credentials, `/opt/homebrew/` and
+`/usr/local/` for Homebrew and gh, and the home folder for Claude Code. The programs' normal
+behaviour stays quiet, and every program the credential rule excludes has a benign test. Helpers
+of a browser installed somewhere else, or a gh outside those folders, will now alert; add the
+location to the filter.
+
+Test: `test_expected_programs_reading_credentials_stay_quiet`,
+`test_every_excluded_name_has_a_benign_case`,
+`test_excluded_program_copied_elsewhere_still_fires`,
+`test_keychain_and_temp_exclusions_are_tied_to_install_locations`.
 
 ## 50. Look-alike names, a fake git and an unauthenticated deny
 
