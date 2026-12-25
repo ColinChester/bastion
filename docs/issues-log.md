@@ -96,8 +96,8 @@ messages assumed shadow mode; the Tailscale pipeline lacked `|| true`; `.dockeri
 predated Phase 3; `Path.write_text` creates files with umask before `chmod`; and the three
 scripts missed cleanup/empty-output cases.
 
-**Fix.** Tried cross-disk copy+unlink when restoring a swapped file and reported honestly if
-putting it back failed. Added `only_pending=True` to `ExecStore.finish_approval` and used it
+**Fix.** When a swapped file can't be renamed back, kept it in the vault and said where. (A
+copy back would run as root and could write through a symlink planted at the old path.) Added `only_pending=True` to `ExecStore.finish_approval` and used it
 in `Executor._deny`. Added the five missing prefixes to `policy/bastion.cedar` and a test
 comparing both lists and evaluating `Policy.decide`. Reported the real autonomy mode in
 `cmd_enable_executor` and `setup-phase3.sh`. Added `|| true` to the Tailscale lookup in
@@ -106,7 +106,7 @@ Created the edge token file with `os.open(..., 0o600)`, `os.fchmod` and `os.fcho
 temp-dir cleanup in `bootstrap.sh`, empty `~/.ssh` removal in `test-triggers.sh --no-wait`,
 and a `shown` counter in `cloud_guard_report`.
 
-Test: `test_failed_restore_during_quarantine_swap_does_not_claim_put_back`,
+Test: `test_failed_restore_during_quarantine_swap_keeps_the_file`,
 `test_deny_racing_approval_cannot_overwrite_approved_record`,
 `test_cedar_protects_every_executor_protected_prefix`,
 `test_enable_edge_api_creates_token_file_with_0600_mode`,

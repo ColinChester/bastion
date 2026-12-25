@@ -74,7 +74,7 @@ if [[ $DRY -eq 0 ]]; then
 fi
 
 PKG_TMP=""
-cleanup_pkg_tmp() { [[ -n "$PKG_TMP" ]] && rm -rf "$PKG_TMP"; }
+cleanup_pkg_tmp() { if [[ -n "$PKG_TMP" ]]; then rm -rf "$PKG_TMP"; fi; }
 trap cleanup_pkg_tmp EXIT
 
 # Download the latest GitHub release asset matching a regex, verify signature and

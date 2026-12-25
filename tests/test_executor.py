@@ -460,41 +460,39 @@ def test_deny_needs_a_passkey(ex):
 
 # ---- PR B: executor and policy hardening (issue 56) -----------------------------------
 
-def test_failed_restore_during_quarantine_swap_does_not_claim_put_back(ex, tmp_path, monkeypatch):
+def test_failed_restore_during_quarantine_swap_keeps_the_file(ex, tmp_path, monkeypatch):
     import errno
     import os
-    import shutil
-    from pathlib import Path
 
     from bastion.executor.actions import Failed
 
     real = tmp_path / "Users" / "colin" / "Downloads" / "evil"
     real.parent.mkdir(parents=True, exist_ok=True)
     real.write_bytes(b"original")
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"system file")
     ex.cfg.executor.quarantine_roots = [str(tmp_path / "Users") + "/"]
     real_rename = os.rename
-    real_copy2 = shutil.copy2
     calls = {"rename": 0}
 
     def tricky_rename(src, dst):
         calls["rename"] += 1
         if calls["rename"] == 1:
-            # Move a different file into dst with a different inode & contents.
+            # A different file is moved, and the original path becomes a symlink.
             swap = real.with_name("swap")
             swap.write_bytes(b"different content")
             real_rename(swap, dst)
+            real.unlink()
+            real.symlink_to(victim)
             return
         raise OSError(errno.EXDEV, "Invalid cross-device link")
 
-    def fail_copy(src, dst, *args, **kwargs):
-        if Path(dst) == real:
-            raise OSError(errno.EPERM, "Operation not permitted")
-        return real_copy2(src, dst, *args, **kwargs)
-
     monkeypatch.setattr(os, "rename", tricky_rename)
-    monkeypatch.setattr(shutil, "copy2", fail_copy)
-    with pytest.raises(Failed, match="could not put it back"):
+    with pytest.raises(Failed, match="could not put it back, so it was kept at"):
         ex.actions._do_quarantine({"path": str(real)}, "swap0001")
+    kept = ex.actions.vault / "swap0001" / "payload"
+    assert kept.read_bytes() == b"different content"
+    assert victim.read_bytes() == b"system file"   # nothing written through the symlink
 
 
 def test_deny_racing_approval_cannot_overwrite_approved_record(ex, monkeypatch):
