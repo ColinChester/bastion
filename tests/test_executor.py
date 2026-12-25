@@ -88,6 +88,12 @@ def enroll(ex) -> SoftPasskey:
     return key
 
 
+def quarantine(ex, path) -> dict:
+    """Quarantine always waits for a person, so ask and then approve."""
+    asked = ex.handle_command(ex.signer.command("quarantine_file", {"path": str(path)}))
+    return ex.approve_local(asked["approval_id"])
+
+
 SUSPEND = ("suspend_process", {"pid": 4000, "path": "/Users/colin/Downloads/evil"})
 
 
@@ -195,7 +201,7 @@ def test_quarantine_moves_file_to_vault_and_undo_restores_it(ex, cfg):
     target = ex.home / "Downloads" / "payload"
     target.write_bytes(b"malware bytes")
     target.chmod(0o755)
-    r = ex.handle_command(ex.signer.command("quarantine_file", {"path": str(target)}))
+    r = quarantine(ex, target)
     assert r["status"] == "executed" and not target.exists()
     rec = ex.store.get_action(r["action_id"])
     vault_copy = cfg.vault_dir / r["action_id"] / "payload"
@@ -203,6 +209,20 @@ def test_quarantine_moves_file_to_vault_and_undo_restores_it(ex, cfg):
     assert rec["undo"]["size"] == 13 and len(rec["undo"]["sha256"]) == 64
     assert ex.undo_local(r["action_id"])["status"] == "undone"
     assert target.read_bytes() == b"malware bytes" and (target.stat().st_mode & 0o777) == 0o755
+
+
+def test_quarantine_waits_for_approval_even_if_marked_automatic(ex):
+    """An older or compromised gateway may still sign it as automatic."""
+    ex.set_mode("on")
+    target = ex.home / "Downloads" / "payload"
+    target.write_bytes(b"x")
+    cmd = ("quarantine_file", {"path": str(target)})
+    r = ex.handle_command(ex.signer.command(*cmd, auto=True))
+    assert r["status"] == "pending_approval" and target.exists()
+    again = ex.handle_command(ex.signer.command(*cmd, auto=True))
+    assert again["duplicate"] and again["approval_id"] == r["approval_id"]   # asked once
+    assert ex.store.list_actions() == []
+    assert ex.approve_local(r["approval_id"])["status"] == "executed" and not target.exists()
 
 
 def test_quarantine_refuses_unsafe_targets(ex, tmp_path):
@@ -309,7 +329,7 @@ def test_tier2_always_waits_for_a_passkey_even_if_marked_automatic(ex):
     key = enroll(ex)
     target = ex.home / "Downloads" / "payload"
     target.write_bytes(b"x")
-    q = ex.handle_command(ex.signer.command("quarantine_file", {"path": str(target)}))
+    q = quarantine(ex, target)
     r = ex.handle_command(ex.signer.command("delete_quarantined",
                                             {"action_id": q["action_id"]}, auto=True))
     assert r["status"] == "pending_approval"

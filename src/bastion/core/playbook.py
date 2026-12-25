@@ -8,7 +8,7 @@ can at worst cause an allowed action on the object the detection was already abo
 from __future__ import annotations
 
 CONTAIN_ACTIONS = ("suspend_process", "quarantine_file", "disable_launch_item")
-# After an automatic containment, the permanent step that is offered for approval.
+# The permanent step that can be requested once a containment is in place.
 FOLLOW_UP = {"quarantine_file": "delete_quarantined",
              "disable_launch_item": "delete_disabled_item"}
 

@@ -12,7 +12,7 @@
 @id("sentry-auto-contain")
 permit (
   principal == Agent::"sentry",
-  action in [Action::"suspend_process", Action::"quarantine_file"],
+  action == Action::"suspend_process",
   resource
 ) when {
   context.verdict == "malicious" && context.confidence >= 80
@@ -57,6 +57,14 @@ forbid (
   action in [Action::"delete_quarantined", Action::"delete_disabled_item"],
   resource
 ) unless {
+  context.human_approval
+};
+
+// Pausing a program stops it. Moving its file waits for the owner, because a wrong call
+// would take away a program they installed.
+@id("quarantine-never-automatic")
+forbid (principal, action == Action::"quarantine_file", resource)
+unless {
   context.human_approval
 };
 

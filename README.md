@@ -6,8 +6,8 @@ for approval on the phone before doing anything destructive.
 
 **Where it is now:** Phases 0–3 are complete and running on my Mac. Sensors and
 detections feed an orchestrator and three agents ([evaluation](docs/phase2-eval.md): 45
-of 46 correct). Bastion pauses a program, quarantines a file or disables a launch item on
-its own, and asks for a passkey approval before anything permanent
+of 46 correct). Bastion pauses a program or disables a launch item on its own, and asks for
+a passkey approval before it quarantines a file or does anything permanent
 ([docs/phase3.md](docs/phase3.md)). The 14-day shadow period is over and automatic
 containment is switched on. Phase 4, moving the orchestrator to a cloud VM, is waiting
 on cloud capacity.
@@ -125,8 +125,9 @@ as a pair programmer, which the commit history shows. My part:
 
 - **Scope and threat model:** one personal Mac, with credential theft from developer and
   AI tooling and trojanized downloads as the main risks.
-- **Autonomy model:** reversible containment runs on its own, anything permanent needs a
-  passkey, and credentials and system settings stay manual.
+- **Autonomy model:** pausing a program and disabling a launch item run on their own, moving
+  a file and anything permanent need a passkey, and credentials and system settings stay
+  manual.
 - **Architecture:** a root daemon that is the only thing allowed to change the system, a
   signing gateway with Cedar policies between the models and the Mac, and typed, read-only
   queries for the agents.

@@ -119,6 +119,14 @@ class CoreStore:
             "SELECT COUNT(*) FROM incidents WHERE created_ms >= ? "
             "AND json_extract(body, '$.set_aside')", (since_ms,)).fetchone()[0]
 
+    def to_review(self, since_ms: int) -> list[str]:
+        """Headlines of the incidents a person should look at, newest first."""
+        return [r[0] for r in self.db.execute(
+            "SELECT json_extract(body, '$.decision.headline') FROM incidents "
+            "WHERE created_ms >= ? AND (verdict IN ('malicious', 'suspicious') "
+            "OR (verdict = 'inconclusive' AND severity IN ('high', 'critical')) "
+            "OR json_extract(body, '$.set_aside')) ORDER BY created_ms DESC", (since_ms,))]
+
     def verdict_counts(self, since_ms: int) -> dict[str, int]:
         return dict(self.db.execute(
             "SELECT verdict, COUNT(*) FROM incidents WHERE created_ms >= ? GROUP BY verdict",

@@ -416,6 +416,32 @@ def test_policy_guardrails_override_the_models():
     assert d.verdict == Verdict.BENIGN and not d.notify
 
 
+@pytest.mark.parametrize("rule,said,notify,severity,push", [
+    ("high", "low", True, "high", True),          # the model can't rate it below its rule
+    ("critical", "info", True, "critical", True),
+    ("medium", "high", False, "high", True),
+    ("medium", "low", False, "medium", False),
+    ("low", "low", True, "low", True),            # Warden may still ask for a push
+])
+def test_inconclusive_high_findings_are_pushed(rule, said, notify, severity, push):
+    d = enforce_policy(_decision("inconclusive", severity=said, notify=notify and rule == "low"),
+                       _finding("inconclusive"), {"title": "x", "severity": rule})
+    assert (d.verdict, d.severity, d.notify) == (Verdict.INCONCLUSIVE, severity, push)
+
+
+def test_inconclusive_high_finding_reaches_the_phone_and_the_digest(env):
+    start_at_zero(env)
+    w, _ = worker(env, standard_script(
+        agent_final=finding_call("inconclusive", 0.3),
+        warden=decision_call("inconclusive", severity="low", notify=False)))
+    w.run_once()
+    [push] = env["pushes"]
+    body = push.content.decode()
+    assert push.headers["Priority"] == "high" and "couldn't tell" in body and "/" not in body
+    title, digest = digest_text(env["core"], None, env["settings"])
+    assert title == "Bastion daily: 1 to review" and "1 inconclusive" in digest and "•" in digest
+
+
 def test_benign_needs_a_basis_that_names_what_the_software_is():
     """First real eval: agents waved through trigger tests as 'the user ran a test'."""
     det = {"title": "Gatekeeper Disabled With spctl", "severity": "high"}

@@ -87,7 +87,7 @@ def create_app(settings: Settings, store: CoreStore | None = None, edge=None,
         return templates.TemplateResponse(request, "index.html", {
             "incidents": incidents, "verdict": verdict, "days": days,
             "counts": store.verdict_counts(since),
-            "set_aside": store.set_aside_count(since), "spend_month": store.spend_month(),
+            "to_review": len(store.to_review(since)), "spend_month": store.spend_month(),
             "cap_month": settings.monthly_cap_usd, "core_status": core_status})
 
     @app.get("/incident/{incident_id}", response_class=HTMLResponse)

@@ -88,7 +88,6 @@ def set_aside(det: dict, exc: Exception) -> Incident:
     decision.headline = safe_headline(f"Not analysed: {title}", "A detection was not analysed")
     decision.summary = (f"Bastion tried {MAX_TRIES} times and couldn't analyse this detection, "
                         "so nothing has judged it. Look at the detection below yourself.")
-    decision.notify = decision.severity in ("high", "critical")
     return Incident(
         id=uuid.uuid4().hex[:12], detection_id=int(det["detection_id"]),
         created_ms=int(time.time() * 1000), rule_id=det.get("rule_id", ""), title=title,

@@ -85,6 +85,10 @@ matters on a 16 GB Mac. Traces contain telemetry, so they never go to a hosted t
 but the path comes from the detection record, fetched by the gateway. A prompt injection
 that says "delete ~/Documents" has nowhere to put that path.
 
+**Quarantine always asks.** Pausing a program is enough to stop it, and a wrong pause costs
+nothing. A wrong quarantine takes away a program that was installed on purpose, so it waits
+for a passkey at any confidence (2026-12-25).
+
 **One gateway with per-domain Cedar policies, not one gateway per agent.** The plan drew
 a gateway per domain. With five actions, a single small service whose policy file names
 which agent may do what gives the same separation with one signing key to protect. It can

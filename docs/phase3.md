@@ -1,7 +1,7 @@
 # Phase 3: actions, approvals and undo
 
-Phase 3 is the first time Bastion can change the Mac. It can do three reversible things
-on its own, and two permanent things only after you approve them with a passkey.
+Phase 3 is the first time Bastion can change the Mac. It can do two reversible things on its
+own. Moving a file to quarantine, and two permanent things, need your passkey first.
 
 It starts in **shadow mode**: every action is decided and logged exactly as it would be
 live, and nothing is changed. After 14 clean days you switch it on yourself.
@@ -13,7 +13,7 @@ containers (OrbStack)                                  bastiond (root, on the Ma
 │   │  (never a target)                      │        │  1. verify the signature       │
 │   ▼                                        │ signed │  2. re-check the target        │
 │ gateway: look up the detection, derive the │command │  3. shadow? log only           │
-│   target, ask the Cedar policy, sign       │───────▶│  4. automatic and tier 1? run  │
+│   target, ask the Cedar policy, sign       │───────▶│  4. may it run by itself? run  │
 │   (only container with the signing key)    │        │     otherwise wait for passkey │
 │ web: Approvals page, passkey prompts       │───────▶│  5. write the audit log        │
 └────────────────────────────────────────────┘ passkey└────────────────────────────────┘
@@ -24,7 +24,7 @@ containers (OrbStack)                                  bastiond (root, on the Ma
 | Action | Tier | What happens | Undo |
 | --- | --- | --- | --- |
 | Pause a program (`suspend_process`) | 1 | `SIGSTOP`: frozen, not killed | resume it |
-| Quarantine a file (`quarantine_file`) | 1 | moved to a root-only vault, hash recorded | moved back with its permissions |
+| Quarantine a file (`quarantine_file`) | 1, always asks first | moved to a root-only vault, hash recorded | moved back with its permissions |
 | Disable a launch item (`disable_launch_item`) | 1 | unloaded and renamed `.plist.disabled` | renamed back and reloaded |
 | Delete a quarantined file (`delete_quarantined`) | 2 | removed from the vault | none |
 | Delete a disabled launch item (`delete_disabled_item`) | 2 | the `.disabled` file is removed | none |
@@ -38,18 +38,24 @@ no "delete this path".
 2. The gateway fetches the detection from bastiond itself and takes the target from it
    (`core/playbook.py`): the detection's own process, its binary, or its launch item.
 3. The gateway asks the Cedar policy in [`policy/bastion.cedar`](../policy/bastion.cedar):
-   - **automatic** when the owning agent says *malicious* at 80 % confidence or more and
-     the rule isn't low severity;
+   - **automatic** for pausing a program or disabling a launch item, when the owning agent
+     says *malicious* at 80 % confidence or more and the rule isn't low severity;
    - **needs approval** when the verdict is *suspicious* or *malicious* but that bar isn't
-     met, and always for tier 2;
+     met, and always for quarantine and tier 2;
    - **denied** otherwise (benign or inconclusive verdicts, the wrong agent, system
      files, Bastion's own tools).
 4. Allowed commands are signed (Ed25519) with a 2-minute lifetime and a one-time id.
 5. The executor verifies the signature and re-checks the target without trusting the
    gateway: path rules, protected programs and labels, size limits, and that the process
    is still the same program at the same pid.
-6. After an automatic quarantine or disable, the gateway files a tier 2 request so you
-   can delete the item for good, or undo it, from the Approvals page.
+6. After an automatic disable, the gateway files a tier 2 request so you can delete the item
+   for good, or undo it, from the Approvals page. For a quarantine you approved, *Request
+   permanent deletion* on that page does the same.
+
+Quarantine always asks because a wrong call would take away a program you installed. Until you
+answer, the program stays paused if that was allowed, but its file stays where it is and could
+be started again. The executor enforces this too, so a signed command marked automatic still
+waits.
 
 ## Approvals
 
