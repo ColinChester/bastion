@@ -120,6 +120,8 @@ ANSWERS = cli._console_answers
     (httpx.Response(200, json=[1]), "Another program answers"),
     (httpx.Response(502, text=""), "Another program answers"),
     (httpx.ConnectError("refused"), "Nothing answers"),
+    (httpx.ConnectTimeout("slow"), "Nothing answers"),
+    (httpx.InvalidURL("bad port"), "Nothing answers"),
 ])
 def test_console_says_when_something_else_answers(monkeypatch, capsys, cfg, reply, words):
     def get(url, timeout):
@@ -134,7 +136,8 @@ def test_console_says_when_something_else_answers(monkeypatch, capsys, cfg, repl
     monkeypatch.setattr(cli, "load_config", lambda path=None: cfg)
     monkeypatch.setattr(cli, "_runner", _ConsoleRunner)
     assert cli.main(["console"]) == 0
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
+    assert out == "https://mac.tail1234.ts.net:8444\n"
     assert ("answers at this address" in err) == bool(words) and (words or "") in err
 
 

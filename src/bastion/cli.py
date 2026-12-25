@@ -391,7 +391,7 @@ def _console_answers(url: str) -> bool | None:
     try:
         resp = httpx.get(f"{url}/healthz", timeout=5)
         return resp.status_code == 200 and resp.json() == {"ok": True}
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL):
         return None
     except ValueError:   # a web page, not the console's JSON
         return False

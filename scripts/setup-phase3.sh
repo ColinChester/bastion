@@ -67,17 +67,21 @@ step "Console address (passkeys are tied to it)"
 CONSOLE="$(get_env "$ENVF" BASTION_CONSOLE_URL)"
 if [[ "$CONSOLE" == https://* ]]; then
   RP="${CONSOLE#https://}"; RP="${RP%%/*}"; RP="${RP%%:*}"
-  if [[ "$RP" == *.ts.net ]]; then
-    # Passkeys are tied to the host name, not the port, so they keep working.
+  if [[ "$RP" == *.ts.net && "${CONSOLE%/}" == "https://$RP" ]]; then
+    # An address from before the console had its own port. Passkeys are tied to the host
+    # name, not the port, so they keep working.
     CONSOLE="https://$RP:$CONSOLE_PORT"
     set_env "$ENVF" BASTION_CONSOLE_URL "$CONSOLE"
+  fi
+  if [[ "$RP" == *.ts.net && "$CONSOLE" == "https://$RP:$CONSOLE_PORT" ]]; then
     TS=""
     for c in tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
       if command -v "$c" >/dev/null 2>&1; then TS="$c"; break; fi
     done
     if [[ -z "$TS" ]] || ! "$TS" serve --bg --https="$CONSOLE_PORT" http://127.0.0.1:8787 \
         >/dev/null 2>&1; then
-      warn "tailscale serve failed, so the console only works on this Mac (http://localhost:8787)."
+      warn "tailscale serve failed, so the address below won't open yet. Start Tailscale and"
+      warn "re-run this script. Until then, view the console at http://localhost:8787."
     fi
   fi
   note "console: $CONSOLE"

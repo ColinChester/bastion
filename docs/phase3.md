@@ -117,5 +117,5 @@ shadow mode.
   following symlinks and records the hash of what it actually moved, but a racing writer
   could swap contents. Quarantine is reversible, which bounds the harm.
 - **Tide has no actions yet.** Network blocking needs LuLu integration (Phase 4).
-- **Passkeys are bound to the console's address.** If the Mac's Tailscale name changes,
+- **Passkeys are bound to the console's host name.** If the Mac's Tailscale name changes,
   re-run the setup script and enroll again.

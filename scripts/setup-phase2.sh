@@ -83,7 +83,9 @@ if [[ -n "$TS" ]]; then
 fi
 if [[ -n "$TSNAME" ]]; then
   set_env NTFY_BASE_URL "https://$TSNAME:8443"
-  set_env BASTION_CONSOLE_URL "https://$TSNAME:$CONSOLE_PORT"
+  case "$(get_env BASTION_CONSOLE_URL)" in   # keep an address you set yourself
+    ""|"https://$TSNAME"|"https://$TSNAME/") set_env BASTION_CONSOLE_URL "https://$TSNAME:$CONSOLE_PORT" ;;
+  esac
   note "tailnet name: $TSNAME"
 else
   warn "Tailscale name not found; pushes will only work on this Mac until it is set."
