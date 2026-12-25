@@ -76,7 +76,7 @@ class FileTailer:
             data = data[nl + 1:]
         lines = data.split(b"\n")
         partial = lines.pop()  # incomplete trailing line (or b"")
-        if not lines and len(chunk) >= _MAX_READ:
+        if len(partial) >= _MAX_READ:
             # A single line bigger than the read cap would stall the tailer forever.
             log.warning("%s: skipping a line longer than %d bytes", self.path, _MAX_READ)
             self.store.set_checkpoint(self.name, st.st_ino, new_offset)

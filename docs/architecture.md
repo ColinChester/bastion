@@ -95,7 +95,7 @@ The repo ([ColinChester/bastion](https://github.com/ColinChester/bastion)) is on
 | `config/` | Mac | Config template, LaunchDaemon plists, osquery config and flags, Santa profile |
 | `deploy/` | Mac (OrbStack) | Dockerfile, compose file (core, web, gateway, ntfy, phoenix), env example, VM cloud-init for Phase 4 |
 | `scripts/` | Mac | `bootstrap.sh`, `setup-phase2.sh`, `setup-phase3.sh`, `test-triggers.sh`, `uninstall.sh` |
-| `tests/` | anywhere | 200 tests, recorded log fixtures, labeled events, a software passkey |
+| `tests/` | anywhere | Unit tests, recorded log fixtures, labeled events, a software passkey |
 | `docs/` | — | Phase write-ups, decisions, detections, issues log, setup checklist |
 
 ## Sensor layer and detection workflow
@@ -402,7 +402,7 @@ The main risk an AI security system adds is a model being talked into doing harm
 
 ## Testing, evaluation and operations
 
-The 200 tests run anywhere without macOS or a model; the real Mac and real models are checked separately by a trigger script and a labeled-set evaluation.
+The tests run anywhere without macOS or a model; the real Mac and real models are checked separately by a trigger script and a labeled-set evaluation.
 
 **Tests** (`tests/`, run by CI on every push with ruff, the Sigma rule loader and shellcheck):
 
@@ -428,4 +428,4 @@ The 200 tests run anywhere without macOS or a model; the real Mac and real model
 | Review | `sudo bastion report`, `sudo bastion actions` | False-positive review sheet; what the executor did or would have done |
 | Remove | `./scripts/uninstall.sh` | Removes the daemons and tools |
 
-Every bug, misfire and install surprise is logged in `docs/issues-log.md` (57 entries so far), and design choices in `docs/decisions.md`.
+Every bug, misfire and install surprise is logged in `docs/issues-log.md` (58 entries so far), and design choices in `docs/decisions.md`.

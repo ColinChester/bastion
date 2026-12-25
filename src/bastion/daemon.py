@@ -78,7 +78,7 @@ class Pipeline:
         if finding.get("severity") in ("high", "critical"):
             title = finding["finding_info"]["title"]
             self.notifier.send(f"Bastion: {title}",
-                               "High-severity rule hit (shadow mode, nothing was blocked). "
+                               "High-severity rule hit. "
                                "Details: run `sudo bastion report` on your Mac.",
                                priority="high", tags="warning")
 
