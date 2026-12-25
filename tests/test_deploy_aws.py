@@ -104,6 +104,10 @@ if [[ "${1:-}" == "ip" && "${2:-}" == "-6" ]]; then
   echo "fd7a:115c:a1e0::42"
   exit 0
 fi
+if [[ "$*" == "status --json" ]]; then
+  echo '  "Self": {"DNSName": "mac.example.ts.net."}'
+  exit 0
+fi
 exit 1
 """,
     )
@@ -278,6 +282,7 @@ def test_env_excludes_forbidden_vars_and_never_leaks_secrets(tmp_path):
     assert "BASTION_CONSOLE_URL=https://bastion-vm.example.ts.net" in decoded
     assert "NTFY_BASE_URL=https://bastion-vm.example.ts.net:8443" in decoded
     assert "BASTION_MAC_IP6=fd7a:115c:a1e0::42" in decoded
+    assert "BASTION_MAC_NAME=mac.example.ts.net" in decoded
     assert "TZ=America/Chicago" in decoded
 
 
@@ -411,7 +416,10 @@ elif args[:1] == ["ps"]:
 elif args[:1] == ["compose"]:
     if "up" in args:
         st["up_calls"].append(args)
+        fail = st.pop("fail_up", False)
         save()
+        if fail:
+            sys.exit(1)
 PY
 """,
     )
@@ -425,10 +433,21 @@ PY
     assert "Rolling back" in res.stderr
     after = json.loads(state_file.read_text())
     assert after["images"]["bastion-core:current"] == "sha256:old"
+    assert after["images"]["bastion-core:previous"] == "sha256:older"   # still there to go back to
+    assert "sha256:new" not in after["images"].values()                  # and the bad one is gone
     assert (remote_dir / "docker-compose.yml").read_text() == "old-compose\n"
     # Core was not running, so neither deploy nor rollback may pass "core" to compose up.
     for call in after["up_calls"]:
         assert "core" not in call
+
+    # Case 1b: compose itself fails to start the new version -> same rollback.
+    after["images"][f"bastion-core:{tag}"] = "sha256:new"
+    after["fail_up"] = True
+    state_file.write_text(json.dumps(after))
+    res = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env)
+    assert res.returncode == 1 and "Rollback succeeded" in res.stderr
+    after = json.loads(state_file.read_text())
+    assert after["images"]["bastion-core:current"] == "sha256:old"
 
     # Case 2: healthy deploy updates current, rotates previous, removes extra tags, skips core.
     (server / "curl_mode").write_text("ok")

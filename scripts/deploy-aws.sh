@@ -19,7 +19,9 @@ HEALTH_TIMEOUT="${BASTION_HEALTH_TIMEOUT:-60}"
 CORE_STABLE_SECS="${BASTION_CORE_STABLE_SECS:-10}"
 REMOTE_DIR="/opt/bastion"
 REMOTE_USER="ubuntu"
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+# accept-new: with BatchMode, ssh would refuse a server it has never seen. Tailscale has already
+# checked that it is the right machine.
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 
 ACTION="deploy"
 HOST_ARG=""
@@ -173,10 +175,11 @@ check_health() {
 
 start_services() {
   local with_core="$1"
-  "${COMPOSE[@]}" up -d --no-build ntfy
-  "${COMPOSE[@]}" up -d --no-build --force-recreate web
+  # "|| return 1" because set -e doesn't work inside a condition, which is where this is called.
+  "${COMPOSE[@]}" up -d --no-build ntfy || return 1
+  "${COMPOSE[@]}" up -d --no-build --force-recreate web || return 1
   if [[ "$with_core" == "1" ]]; then
-    "${COMPOSE[@]}" up -d --no-build --force-recreate core
+    "${COMPOSE[@]}" up -d --no-build --force-recreate core || return 1
   fi
 }
 
@@ -275,9 +278,8 @@ elif [[ -n "$old_prev_id" ]]; then
 fi
 docker tag "$new_id" bastion-core:current
 
-start_services "$core_was_running"
-
-if ! check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
+if ! start_services "$core_was_running" \
+  || ! check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
   echo "Deploy health check failed; dumping recent logs." >&2
   "${COMPOSE[@]}" logs --tail=30 web ntfy >&2 || true
   if [[ "$core_was_running" == "1" ]]; then
@@ -290,8 +292,11 @@ if ! check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; the
     if [[ "$had_old_compose" == "1" && -f "$REMOTE_DIR/docker-compose.yml.prev" ]]; then
       mv "$REMOTE_DIR/docker-compose.yml.prev" "$REMOTE_DIR/docker-compose.yml"
     fi
-    start_services "$core_was_running"
-    if check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
+    if start_services "$core_was_running" \
+      && check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
+      # The version before stays available, and the failed one doesn't fill the disk.
+      if [[ -n "$old_prev_id" ]]; then docker tag "$old_prev_id" bastion-core:previous; fi
+      cleanup_tags
       echo "Rollback succeeded; previous version is running." >&2
     else
       echo "ERROR: rollback health check also failed." >&2
@@ -349,9 +354,8 @@ fi
 
 docker tag "$prev_id" bastion-core:current
 docker tag "$cur_id" bastion-core:previous
-start_services "$core_was_running"
-
-if ! check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
+if ! start_services "$core_was_running" \
+  || ! check_health "$core_was_running" "$HEALTH_TIMEOUT" "$CORE_STABLE_SECS"; then
   echo "Rollback target failed health check; restoring original tags." >&2
   docker tag "$cur_id" bastion-core:current
   docker tag "$prev_id" bastion-core:previous
@@ -366,11 +370,16 @@ EOF
 do_env() {
   [[ -f "$ENVF" ]] || die "Missing $ENVF"
 
-  local ts mac_ip6 edge_tok presence_tok gw_tok topic tz aws_key env_payload env_b64
+  local ts mac_ip6 mac_name edge_tok presence_tok gw_tok topic tz aws_key env_payload env_b64
   ts="$(find_tailscale)" || die "tailscale CLI not found."
   mac_ip6="$("$ts" ip -6 2>/dev/null | head -1 | tr -d '[:space:]' || true)"
   [[ -n "$mac_ip6" && "$mac_ip6" == *:* && "$mac_ip6" =~ ^[0-9A-Fa-f:]+$ ]] \
     || die "Could not determine a valid Tailscale IPv6 address from 'tailscale ip -6'."
+
+  mac_name="$("$ts" status --json 2>/dev/null \
+    | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1 || true)"
+  [[ "$mac_name" =~ ^[a-z0-9.-]+\.ts\.net$ ]] \
+    || die "Could not find this Mac's Tailscale name in 'tailscale status'."
 
   # Allowlist only server keys; never read COMPOSE_PROFILES, ANTHROPIC_API_KEY, or .env.gateway.
   edge_tok="$(get_env "$ENVF" BASTION_EDGE_TOKEN)"
@@ -410,6 +419,7 @@ do_env() {
     printf 'BASTION_CONSOLE_URL=https://%s\n' "$HOST"
     printf 'NTFY_BASE_URL=https://%s:8443\n' "$HOST"
     printf 'BASTION_MAC_IP6=%s\n' "$mac_ip6"
+    printf 'BASTION_MAC_NAME=%s\n' "$mac_name"
     printf 'TZ=%s\n' "$tz"
     if [[ -n "$aws_key" ]]; then
       printf 'ANTHROPIC_API_KEY=%s\n' "$aws_key"

@@ -32,10 +32,14 @@ services:
     <<: *core
     command: ["bastion-core", "run"]
     depends_on: [ntfy]
+    # Tailscale Serve passes on Phoenix's /v1/traces only for the Mac's name, not its bare
+    # address, and tailnet names don't resolve in here.
+    extra_hosts:
+      - "${BASTION_MAC_NAME:?set BASTION_MAC_NAME to the Mac's Tailscale name}=${BASTION_MAC_IP6}"
     environment:
       BASTION_EDGE_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8765
       BASTION_GATEWAY_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8788
-      PHOENIX_COLLECTOR_ENDPOINT: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:6006
+      PHOENIX_COLLECTOR_ENDPOINT: http://${BASTION_MAC_NAME}:6006
       BASTION_NTFY_URL: http://ntfy:80
     # Sized for core (~128 MB) plus a second Python process when `bastion-core check` runs.
     mem_limit: 448m

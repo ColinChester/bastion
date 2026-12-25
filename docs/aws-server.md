@@ -10,7 +10,7 @@ or pass `--host bastion-vm.<tailnet>.ts.net`.
 `./scripts/deploy-aws.sh env` copies `BASTION_EDGE_TOKEN`,
 `BASTION_PRESENCE_TOKEN`, `BASTION_GATEWAY_TOKEN`, `BASTION_NTFY_TOPIC`, and
 `TZ` from `deploy/.env`, adds `BASTION_CONSOLE_URL`, `NTFY_BASE_URL`, and
-`BASTION_MAC_IP6` (`tailscale ip -6`), and prompts privately for a separate
+`BASTION_MAC_IP6` and `BASTION_MAC_NAME` (this Mac on Tailscale), and prompts privately for a separate
 `ANTHROPIC_API_KEY` (Return keeps the server's existing key). It never sends
 `COMPOSE_PROFILES`, the Mac's API key, or anything from `.env.gateway`.
 

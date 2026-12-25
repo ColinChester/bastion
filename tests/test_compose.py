@@ -103,7 +103,10 @@ def test_aws_env_and_endpoints():
     assert web_env["ANTHROPIC_API_KEY"] == ""
     assert "BASTION_MAC_IP6:?" in core_env["BASTION_EDGE_URL"]
     assert "BASTION_MAC_IP6:?" in core_env["BASTION_GATEWAY_URL"]
-    assert "BASTION_MAC_IP6:?" in core_env["PHOENIX_COLLECTOR_ENDPOINT"]
+    # Tailscale Serve answers 404 for the bare address, so Phoenix needs the Mac's name.
+    assert core_env["PHOENIX_COLLECTOR_ENDPOINT"] == "http://${BASTION_MAC_NAME}:6006"
+    [host] = aws["services"]["core"]["extra_hosts"]
+    assert host.startswith("${BASTION_MAC_NAME:?") and host.endswith("=${BASTION_MAC_IP6}")
     assert core_env["BASTION_NTFY_URL"] == "http://ntfy:80"
     assert "BASTION_MAC_IP6:?" in web_env["BASTION_EDGE_URL"]
     assert "BASTION_MAC_IP6:?" in web_env["BASTION_GATEWAY_URL"]
@@ -166,6 +169,7 @@ def test_env_aws_example_names_only():
         "NTFY_BASE_URL",
         "BASTION_CONSOLE_URL",
         "BASTION_MAC_IP6",
+        "BASTION_MAC_NAME",
         "TZ",
     ]
     for line in lines:
@@ -197,6 +201,7 @@ def test_docker_compose_config(tmp_path):
                 "NTFY_BASE_URL=https://example.invalid:8443",
                 "BASTION_CONSOLE_URL=https://example.invalid",
                 "BASTION_MAC_IP6=fd7a:115c:a1e0::1",
+                "BASTION_MAC_NAME=mac.example.ts.net",
                 "TZ=America/New_York",
             ]
         )

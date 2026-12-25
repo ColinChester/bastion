@@ -24,7 +24,9 @@ PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/Bastion/backup-aws.log"
 BACKUP_DIR="${BASTION_BACKUP_DIR:-$HOME/Library/Application Support/Bastion/backups}"
 REMOTE_USER="ubuntu"
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+# accept-new: with BatchMode, ssh would refuse a server it has never seen. Tailscale has already
+# checked that it is the right machine.
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
 STALE_DAYS=3
 KEEP_DAILY=14
 KEEP_MONTHS=6
@@ -210,9 +212,16 @@ do_backup() {
   mkdir -p "$BACKUP_DIR"
   chmod 700 "$BACKUP_DIR"
 
-  tmp="$(mktemp "$BACKUP_DIR/.core-tmp-XXXXXX.db")"
-  err_tmp="$(mktemp "$BACKUP_DIR/.core-err-XXXXXX.log")"
+  tmp="$(mktemp "$BACKUP_DIR/.core-tmp-XXXXXX")"
+  err_tmp="$(mktemp "$BACKUP_DIR/.core-err-XXXXXX")"
   trap 'rm -f "$tmp" "$err_tmp"' EXIT
+
+  # After a wake the network can take a moment to return.
+  local try
+  for try in 1 2 3 4; do
+    ssh "${SSH_OPTS[@]}" -- "$target" true </dev/null >/dev/null 2>&1 && break
+    [[ $try -lt 4 ]] && sleep "${BASTION_RETRY_SECS:-20}"
+  done
 
   log "Pulling SQLite backup from $host"
   if ! ssh "${SSH_OPTS[@]}" -- "$target" bash -s > "$tmp" 2> "$err_tmp" <<'EOF'

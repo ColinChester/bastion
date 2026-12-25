@@ -79,6 +79,7 @@ def _run(script: Path, bin_dir: Path, backup_dir: Path, fake_home: Path, *args: 
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["HOME"] = str(fake_home)
     env["BASTION_BACKUP_DIR"] = str(backup_dir)
+    env["BASTION_RETRY_SECS"] = "0"
     if extra:
         env.update(extra)
     return subprocess.run(
