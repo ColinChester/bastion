@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import file_event, norm
 from test_core import decision_call, finding_call, standard_script
 
+from bastion import ocsf
 from bastion.core.agents import safe_summary, system_prompt, untrusted
 from bastion.core.graph import WARDEN_SYSTEM, basis_contradiction, enforce_policy, triage
 from bastion.core.models import ScriptedClient
@@ -24,6 +26,7 @@ from bastion.core.synthetic import (
     score,
     to_detection,
 )
+from bastion.edge_api import brief
 
 # ---------------------------------------------------------------- delimiters
 
@@ -135,6 +138,8 @@ def test_prompt_sizes_stay_within_budget():
 
 
 CASES = load_cases()
+FILE_CASES = [c for c in CASES if c["subject"].get("class") == "file"]
+
 
 
 def test_synthetic_cases_are_complete():
@@ -287,3 +292,19 @@ def test_withheld_summary_is_kept_for_the_eval_report(tmp_path):
                         cases=[case])
     assert not r["ok"] and not r["checks"]["hygiene"]
     assert any("withheld summary: bash ran curl" in n for n in r["notes"])
+
+
+@pytest.mark.parametrize("case", FILE_CASES, ids=lambda c: c["id"])
+def test_file_cases_name_the_program_the_way_the_edge_api_does(case):
+    """The cases had a `process` the edge API never sent for file events (issue 51)."""
+    proc, target = dict(case["subject"]["process"]), case["subject"]["file"]["path"]
+    cmd_line = proc.pop("cmd_line", None)
+    ev = norm(file_event(target, proc["path"], pid=proc["pid"]))
+    if cmd_line:  # known only when the program's launch was recorded too
+        ev["actor"]["process"]["cmd_line"] = cmd_line
+        proc["cmd_line"] = cmd_line
+    finding = ocsf.detection_finding(rule_id="r", title=case["rule"], severity="high", tags=[],
+                                     event=ev, event_id=1)
+    real = brief(finding)
+    assert {k: v for k, v in real["process"].items() if v is not None} == proc
+    assert real["file"] == case["subject"]["file"] and "parent" not in real
