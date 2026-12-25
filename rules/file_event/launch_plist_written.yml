@@ -23,15 +23,27 @@ detection:
       - 1
       - 3
       - 5
-  filter_known:
-    TargetFilename|contains:
-      - '/com.apple.'
-      - '/com.bastion.'
-      - '/io.osquery.'
-      - '/com.northpolesec.'
-      - '/com.objective-see.'
-      - '/us.zoom.updater.'      # Zoom's updater rewrites its own agents
-  condition: selection and not filter_known
+  # A known name counts only where that vendor installs it (issue 57)
+  filter_apple:
+    TargetFilename|startswith:
+      - '/System/Library/LaunchAgents/com.apple.'
+      - '/System/Library/LaunchDaemons/com.apple.'
+      - '/Library/Apple/System/Library/LaunchAgents/com.apple.'
+      - '/Library/Apple/System/Library/LaunchDaemons/com.apple.'
+  filter_security_tools:
+    TargetFilename:
+      - '/Library/LaunchDaemons/com.bastion.bastiond.plist'
+      - '/Library/LaunchDaemons/io.osquery.agent.plist'
+      - '/Library/LaunchAgents/com.northpolesec.santa.plist'
+      - '/Library/LaunchDaemons/com.northpolesec.santa.bundleservice.plist'
+      - '/Library/LaunchDaemons/com.northpolesec.santa.metricservice.plist'
+      - '/Library/LaunchDaemons/com.northpolesec.santa.syncservice.plist'
+      - '/Library/LaunchDaemons/com.objective-see.blockblock.plist'
+  filter_zoom:      # Zoom's updater rewrites its own agents
+    TargetFilename|re:
+      - '^/Library/LaunchAgents/us\.zoom\.updater(?:\.login\.check)?\.plist$'
+      - '^/Users/[^/]+/Library/LaunchAgents/us\.zoom\.updater\.gui\.\d+\.app\.terminate\.update\.plist$'
+  condition: selection and not 1 of filter_*
 falsepositives:
   - App installers and updaters (Parallels, Zoom, Google updaters)
 level: medium

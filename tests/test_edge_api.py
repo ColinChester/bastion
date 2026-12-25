@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -83,6 +84,24 @@ def test_binary_history_and_bounds(seeded):
     h = seeded.binary_history("/usr/sbin/spctl", days=9999)  # clamped, not an error
     assert h["path"] == "/usr/sbin/spctl" and "first_seen_baseline" in h
     assert seeded.persistence_lookup("ab")["error"]
+
+
+def test_analyst_sees_the_working_folder(seeded):
+    assert seeded.pending()[0]["subject"]["process"]["cwd"] == "/Users/colin"
+    node = seeded.process_tree(300, (T0 + 2) * 1000)["lineage_child_first"][0]
+    assert node["process"]["cwd"] == "/Users/colin"
+
+
+@pytest.mark.parametrize("team", ["", "ABCDE12345"])
+def test_binary_history_finds_the_baseline_entry(cfg, team):
+    """The baseline files a program without a team under "unsigned" (issue 57)."""
+    store = Store(cfg.db_path)
+    pipe = Pipeline(cfg, store)
+    tool, now = "/Users/colin/Downloads/tool", int(time.time())
+    for pid in (400, 401):
+        _exec(pipe, tool, "tool --run", pid, 100, t=now, team_id=team)
+    seen = EdgeQueries(store).binary_history(tool)["first_seen_baseline"]
+    assert seen is not None and seen["count"] == 2
 
 
 def test_dispatch_rejects_unknown_queries_and_params(seeded):

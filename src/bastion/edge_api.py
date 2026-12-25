@@ -63,7 +63,8 @@ def brief(event: dict) -> dict:
     if g("process.file.path") or g("process.pid"):
         out["process"] = {"pid": g("process.pid"), "path": g("process.file.path"),
                           "cmd_line": _clip(g("process.cmd_line")),
-                          "user": g("process.user.name"), "cwd": g("process.cwd")}
+                          "user": g("process.user.name"),
+                          "cwd": _clip(g("process.working_directory"))}
     if g("actor.process.pid") or g("actor.process.file.path"):
         out["parent"] = {"pid": g("actor.process.pid"), "path": g("actor.process.file.path"),
                          "cmd_line": _clip(g("actor.process.cmd_line"))}
@@ -173,7 +174,7 @@ class EdgeQueries:
             if pp and pp not in parents and len(parents) < 8:
                 parents.append(pp)
             signing = signing or brief(ev).get("signing")
-        team = (signing or {}).get("team_id") or ""
+        team = (signing or {}).get("team_id") or "unsigned"  # as the engine files it
         return {
             "path": path, **stats, "distinct_cmd_lines": cmds, "parent_binaries": parents,
             "signing": signing,

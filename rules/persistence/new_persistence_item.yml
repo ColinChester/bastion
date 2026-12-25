@@ -16,13 +16,29 @@ logsource:
 detection:
   selection:
     ActivityId: 1
-  filter_known:
-    Label|startswith:
-      - 'com.apple.'
-      - 'com.bastion.'
-      - 'io.osquery.'
-      - 'com.northpolesec.'
-      - 'com.objective-see.'
+  # A known label counts only for the plist and program that vendor installs (issue 57)
+  filter_apple:
+    Label|startswith: 'com.apple.'
+    TargetFilename|startswith:
+      - '/System/Library/'
+      - '/Library/Apple/System/Library/'
+  filter_security_tools:
+    - Label|startswith: 'com.bastion.'
+      TargetFilename: '/Library/LaunchDaemons/com.bastion.bastiond.plist'
+      Program|re: '^/opt/bastion/venv/bin/bastiond(?:\s|$)'
+    - Label|startswith: 'io.osquery.'
+      TargetFilename: '/Library/LaunchDaemons/io.osquery.agent.plist'
+      Program|re: '^/opt/osquery/lib/osquery\.app/Contents/MacOS/osqueryd(?:\s|$)'
+    - Label|startswith: 'com.northpolesec.'
+      TargetFilename:
+        - '/Library/LaunchAgents/com.northpolesec.santa.plist'
+        - '/Library/LaunchDaemons/com.northpolesec.santa.bundleservice.plist'
+        - '/Library/LaunchDaemons/com.northpolesec.santa.metricservice.plist'
+        - '/Library/LaunchDaemons/com.northpolesec.santa.syncservice.plist'
+      Program|re: '^/Applications/Santa\.app/Contents/MacOS/(?:Santa|santa(?:bundle|metric|sync)service)(?:\s|$)'
+    - Label|startswith: 'com.objective-see.'
+      TargetFilename: '/Library/LaunchDaemons/com.objective-see.blockblock.plist'
+      Program|re: '^/Library/Objective-See/BlockBlock/BlockBlock\.app/Contents/MacOS/BlockBlock(?:\s|$)'
   filter_seen:
     SeenBefore: true   # already known to Bastion; reported again by osquery, not new
   condition: selection and not 1 of filter_*

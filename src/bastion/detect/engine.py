@@ -20,6 +20,7 @@ Binaries under "built locally" paths (config baseline.dev_path_markers) never do
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 import time
 from collections import deque
@@ -43,6 +44,10 @@ _FETCHERS = {"curl", "wget"}
 _INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby"}
 
 
+# -c, alone or ending a group of short options (-lc). Not -norc, -rcfile or dash's -sc.
+_CODE_FLAG = re.compile(r"-[a-np-rt-zA-Z]*c")
+
+
 def _basename(path: str) -> str:
     return path.rsplit("/", 1)[-1]
 
@@ -54,6 +59,11 @@ def _reads_stdin(cmdline: str) -> bool:
     except ValueError:
         argv = cmdline.split()
     args = argv[1:]
+    if argv and _basename(argv[0]) not in ("perl", "ruby"):  # their -c only checks syntax
+        for i, arg in enumerate(args[:-1]):
+            if _CODE_FLAG.fullmatch(arg) and not args[i + 1].startswith(("-", "+")):
+                # the rest is the code and its own arguments
+                return "-s" in args[:i] or "-" in args[:i]
     if "-s" in args or "-" in args:
         return True
     return not any(not a.startswith("-") for a in args) and "-c" not in args
