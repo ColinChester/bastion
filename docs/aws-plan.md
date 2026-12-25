@@ -116,7 +116,8 @@ Each is a pull request with tests.
       moved to the front of Phase 4; NATS can carry it later.
 - [x] **`deploy/docker-compose.aws.yml`:** core, web and ntfy only, never on the host's network;
       an IPv6-only network with outbound address translation; the Mac's Tailscale IPv6 address for the
-      edge API, gateway and Phoenix, because Tailscale names may not resolve in a container;
+      edge API and gateway, because Tailscale names don't resolve in a container. Phoenix needs
+      the Mac's name, given to the container with its address: Tailscale answers 404 without it;
       memory limits; logs capped at 3 files of 10 MB; no API key in the web container.
 - [x] **Mac containers** (`deploy/docker-compose.mac.yml`)**:** runs only the gateway and Phoenix,
       with the gateway published on `127.0.0.1:8788`.
@@ -128,9 +129,9 @@ Each is a pull request with tests.
       (`--dry-run` makes no AWS call).
 - [x] **`deploy/aws/cloud-init.yaml`:** Docker, Tailscale from its signed apt repository,
       automatic security updates, a 1 GB swap file, a 200 MB journal cap.
-- [ ] **`scripts/deploy-aws.sh`:** builds on the Mac (also Arm), streams the image over
+- [x] **`scripts/deploy-aws.sh`:** builds on the Mac (also Arm), streams the image over
       Tailscale SSH, starts it, checks health, keeps one previous version for rollback.
-- [ ] **`scripts/backup-aws.sh`:** the Mac pulls a nightly SQLite backup, so the server never
+- [x] **`scripts/backup-aws.sh`:** the Mac pulls a nightly SQLite backup, so the server never
       gets access to the Mac's files. FileVault protects the copies. When the Mac is off, it runs at
       the next wake.
 
@@ -170,7 +171,7 @@ Dry runs on Dec 25, 2026 confirmed that the VPC, gateway and server requests are
 
 | Gate | Pass |
 | --- | --- |
-| 1. Network | From inside a container: Anthropic, Docker Hub and ntfy.sh answer in under 2 seconds, and the Mac's edge API answers over Tailscale |
+| 1. Network | From inside a container: Anthropic, Docker Hub and ntfy.sh answer in under 2 seconds, the Mac's edge API answers over Tailscale's IPv6, and a trace arrives in Phoenix |
 | 2. Size | Under 5 GB of disk and 800 MB of memory used, with core, web and ntfy running |
 | 3. Closed | No public IPv4, no inbound rules, the Mac's other ports refuse the server, and Phoenix refuses to list traces |
 | 4. Restart | After a reboot everything returns by itself |
@@ -183,13 +184,13 @@ Run gates 1 to 5 without the core's `run` command, so the Mac's core stays the o
 ### 5. Move
 
 1. On the Mac, stop core, web and ntfy. Copy `core.db` with SQLite's backup command.
-2. Fill in the server's `.env` (mode 600): console and ntfy addresses, ntfy topic, and **new**
-   edge and gateway tokens. Use a **new Anthropic key** too, so the server's can be revoked alone.
-   The gateway's signing key stays on the Mac.
+2. Run `./scripts/deploy-aws.sh env`, which fills in the server's `.env` (mode 600). Give it a **new
+   Anthropic key**, so the server's can be revoked alone. The gateway's signing key stays on the Mac.
 3. On the server, start web and ntfy. Leave the core stopped.
 4. On the Mac, set `BASTION_CORE_HOST` and run `setup-phase3.sh`, which points the executor at the
    new address. Enroll each passkey again and subscribe to the new ntfy address.
-5. Start the core on the server.
+5. Start the core on the server: `./scripts/deploy-aws.sh --start-core`, which refuses while the
+   Mac's core runs.
 6. Fire `./scripts/test-triggers.sh` and approve one test action from the phone.
 
 **Rollback:** stop core, web and ntfy on the server. Copy its database back with the backup
