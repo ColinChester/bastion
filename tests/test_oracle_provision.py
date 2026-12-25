@@ -39,6 +39,13 @@ esac
 '''
 
 
+def test_detail_for_the_public_issue_hides_ids(run):
+    got, log = run(state="FAILED", why="Error: 404-NotAuthorizedOrNotFound on "
+                   "ocid1.compartment.oc1..aaaasecretid for someone@example.com")
+    assert got["result"] == "config" and "aaaasecretid" not in got["detail"] + log
+    assert "ocid1.compartment.<id>" in got["detail"] and "someone" not in got["detail"]
+
+
 @pytest.fixture
 def run(tmp_path):
     if not shutil.which("jq"):

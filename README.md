@@ -38,7 +38,7 @@ LuLu · BlockBlock · KnockKnock: Objective-See tools, installed alongside
 | Shadow week | 843,296 events in 11 days; every alert reviewed, no real threats, each benign pattern filtered with a regression test | [Phase 1 review](docs/phase1-review.md) |
 | Agent verdicts on the labeled set | 45 of 46 correct, 0 missed threats, 0 false alarms, $0.69 | [Phase 2 evaluation](docs/phase2-eval.md) |
 | Synthetic attack and benign cases, real API | 51 of 51 | [prompt evaluation](docs/prompt-eval.md) |
-| Unit and integration tests | 310 passing, no macOS needed | `pytest` |
+| Unit and integration tests | over 500 passing, no macOS needed | `pytest` |
 
 Not measured yet: MITRE ATT&CK coverage with Atomic Red Team and false positives per day
 since tuning. Both are part of Phase 5.
@@ -52,7 +52,7 @@ since tuning. Both are part of Phase 5.
   - 15 [Sigma](https://sigmahq.io) rules for macOS tradecraft (persistence, credential
     access, defense evasion, fake password prompts…), each with true-positive and
     benign-twin tests.
-  - Stateful first-seen analytics (new binary, new egress, new listener) with a 14-day
+  - Stateful first-seen analytics (new binary, a binary's first egress, new listener) with a 14-day
     learning window.
   - A correlation for `curl | sh` typed into Terminal.
   - See [docs/detections.md](docs/detections.md).

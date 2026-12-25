@@ -328,7 +328,6 @@ class Worker:
                 log.exception("triage of detection %d failed", det_id)
                 self._failed(det, exc, counted=True)
                 continue
-            self.edge.ack(det_id)
             done += 1
             incident.responses = self.respond(incident)
             if incident.responses:
@@ -339,6 +338,8 @@ class Worker:
                      len(incident.tool_calls))
             if d.notify:
                 self._push_incident(incident)
+            # Last: if this fails, the next pass only acknowledges the saved incident.
+            self.edge.ack(det_id)
             if self.over_cap():
                 break
         # A model error is the detection's own only if the provider answered something in

@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 60 | 2026-12-25 | Collection, Detection, CLI, Core, Install | Full review: a long argument could stall bastiond, some secrets weren't redacted, arguments could fake Santa fields, reports followed symlinks as root, a failed ack lost the push, five missed command forms | fixed |
 | 59 | 2026-12-25 | Actions, Push | A confident verdict could move an installed program without asking; an inconclusive finding on a high rule never alerted; the push hid a waiting approval | fixed |
 | 58 | 2026-12-25 | Collection, Push | The log line after an oversized one could be dropped; live push always said "shadow mode, nothing was blocked" | fixed |
 | 57 | 2026-12-25 | Detection, Agents | Working folder and unsigned programs' history missing for the analyst, lines lost from an emptied log, `bash -c "…" -` read as a stdin script, four rules' exclusions matched a name or part of a path | fixed |
@@ -70,6 +71,35 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 60. Fixes from a review of the whole repo
+
+**Symptom.** Found by reading and reproduced in tests, not seen on the Mac:
+- One 64 KB command-line argument kept `redact` busy for about two minutes, and bastiond with it.
+- Short `Basic` headers, other `Authorization` schemes, cookies, `curl -u` passwords, quoted
+  passwords with spaces, Tailscale keys and PGP private keys were stored unredacted.
+- A program's arguments could set fields Santa had left out, such as the team id. Santa's
+  `sha256` was never read: it ended up inside `reason`.
+- `sudo bastion report|posture --out` and `enable-edge-api --token-file` followed a symlink
+  planted at the path, as root.
+- If acknowledging a detection failed, its push and containment were never sent.
+- `bash -o pipefail` and `bash /dev/stdin` weren't seen as reading a script from a pipe;
+  `| /bin/sh`, `| sudo bash` and `bash <(curl …)` didn't match *Download Piped Into a Shell*
+  (while `| shasum` did); `dseditgroup … -a name admin` and `launchctl kill` were missed.
+- `bootstrap.sh` accepted a package signed by any Apple developer. `phoenix:latest` could change
+  by itself. The Oracle workflow's public issue could contain resource ids.
+
+**Cause.** Mostly patterns written for the common form of a command. The redaction patterns
+could start at every character of a long word.
+
+**Fix.** Each is fixed where it was. Redaction patterns now start only at the beginning of a
+word or have a limit. Santa fields are read only up to `args=`. The CLI writes user files as the
+user who ran sudo. The ack is the last step. The package's Team ID must be osquery's or North
+Pole Security's, and Phoenix is pinned to the version already in use.
+
+Tests: `test_long_arguments_stay_fast`, `test_secrets_a_command_line_can_carry`,
+`test_santa_arguments_cannot_set_fields`, `test_report_is_written_as_the_sudo_user`,
+`test_failed_ack_does_not_skip_the_push`, `test_download_piped_variants`.
 
 ## 59. Quarantine ran without asking, and quiet inconclusive findings
 

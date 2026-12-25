@@ -66,6 +66,17 @@ def test_unknown_query_becomes_inventory():
     assert ev["unmapped"]["inventory"]["kind"] == "trusted_roots"
 
 
+def test_santa_arguments_cannot_set_fields():
+    line = ("[2026-10-31T20:00:00.123Z] I santad: action=EXEC|decision=ALLOW|reason=UNKNOWN|"
+            "sha256=deadbeef|pid=10|ppid=1|uid=501|user=colin|mode=M|"
+            "path=/Users/colin/Downloads/x|args=x |teamid=FAKE123456|decision=ALLOWLIST")
+    ev = norm(line, "santa")
+    assert ev["unmapped"]["team_id"] == "" and ev["unmapped"]["santa"]["decision"] == "ALLOW"
+    assert ev["unmapped"]["santa"]["reason"] == "UNKNOWN"
+    assert ev["process"]["file"]["hashes"][0]["value"] == "deadbeef"
+    assert ev["process"]["cmd_line"] == "x |teamid=FAKE123456|decision=ALLOWLIST"
+
+
 def test_santa_file_format_with_pipe_in_args():
     line = ("[2026-10-31T20:00:00.123Z] I santad: action=EXEC|decision=ALLOW|reason=BINARY|"
             "sha256=deadbeef|cert_cn=Developer ID Application: X|teamid=ABCDE12345|"

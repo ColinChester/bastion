@@ -36,14 +36,31 @@ def _store(cfg, cmd: str = "status"):
     return Store(cfg.db_path)
 
 
-def _write_user_file(path: Path, text: str) -> None:
-    """Write a report and, under sudo, hand it back to the user who ran sudo."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+@contextlib.contextmanager
+def _as_sudo_user():
+    """Under sudo, act as the user who ran it. A file in a folder they own may be a symlink
+    planted by another of their programs; as root we'd overwrite whatever it points at."""
     uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
-    if os.geteuid() == 0 and uid and gid:
-        with contextlib.suppress(OSError):
-            os.chown(path, int(uid), int(gid))
+    if os.geteuid() != 0 or not (uid and gid):
+        yield
+        return
+    os.setgroups([int(gid)])
+    os.setegid(int(gid))
+    os.seteuid(int(uid))
+    try:
+        yield
+    except PermissionError as exc:
+        sys.exit(f"Can't write {exc.filename}: choose a folder you own.")
+    finally:
+        os.seteuid(0)
+        os.setegid(0)
+
+
+def _write_user_file(path: Path, text: str) -> None:
+    """Write a report that belongs to the user, also when they ran it with sudo."""
+    with _as_sudo_user():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
 
 def learning_line(day: int, days: int) -> str:
@@ -168,17 +185,11 @@ def cmd_enable_edge_api(args, cfg) -> int:
     path.chmod(0o600)
     if args.token_file:
         out = Path(args.token_file)
-        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
-            if uid and gid:
-                os.fchown(fd, int(uid), int(gid))
-        except Exception:
-            os.close(fd)
-            raise
-        with os.fdopen(fd, "w") as fh:
-            fh.write(token + "\n")
+        with _as_sudo_user():
+            fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                os.fchmod(fd, 0o600)
+                fh.write(token + "\n")
     print(f"Edge API enabled on {cfg.edge_api.bind}:{cfg.edge_api.port}. "
           "Restart bastiond to apply.")
     return 0

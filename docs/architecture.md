@@ -115,11 +115,11 @@ bastiond is a root LaunchDaemon (Python 3.12 in `/opt/bastion/venv`) that turns 
 
 1. **Collect.** Rotation-aware tailers with checkpoints in the store, so a restart never re-reads or skips lines. Oversized lines are dropped, not parsed.
 2. **Normalize** (`normalize.py`) to OCSF classes: Process Activity, File System Activity, Network Activity, Authentication and others. Process environment variables are never collected.
-3. **Redact** (`redact.py`) before storage: private keys, AWS, GitHub, Anthropic, OpenAI, Google, Slack, Stripe and npm tokens, JWTs, Bearer/Basic/token headers and URL credentials, plus custom patterns from config.
+3. **Redact** (`redact.py`) before storage: private keys, AWS, GitHub, Anthropic, OpenAI, Google, Slack, Stripe and npm tokens, JWTs, authorization headers, cookies, `curl -u` passwords, Tailscale keys and URL credentials, plus custom patterns from config.
 4. **Store** (`store.py`) in SQLite (WAL): zlib-compressed bodies plus lookup columns (pid, parent pid, process path, file path) for fast agent queries.
 5. **Detect** (`detect/engine.py`):
    - **15 Sigma rules** in `rules/`, evaluated by a small built-in Sigma engine over OCSF fields mapped in `detect/fields.py`.
-   - **First-seen analytics**: a new non-Apple binary (low), a new outbound destination for a binary (medium), a new listening port (medium). Silent during the 14-day learning window; paths under build folders never fire.
+   - **First-seen analytics**: a new non-Apple binary (low), a binary's first outbound connection (medium), a new listening port (medium). Silent during the 14-day learning window; paths under build folders never fire.
    - **Persistence baseline**: a launch item seen before doesn't re-alert, unless it was removed and re-added at least 10 minutes later.
    - **Correlation**: curl or wget and a stdin-reading shell started by the same parent within 3 s (`curl | sh` typed in Terminal).
 6. **Merge.** The same finding within the dedupe window becomes one detection; a copy that names the writing process replaces one that doesn't.
@@ -141,7 +141,7 @@ The core container (`bastion-core run`) polls bastiond every 15 s for untriaged 
    - a headline with a path, a link or a command, or over 90 characters, is replaced with the rule title;
    - summaries (analyst and Warden) lose links, and one that hands the user a command (`sudo …`, `| sh`, `sh -c`, `bash <(curl …)`, `rm -r`, `curl -…`, after folding look-alike characters) is replaced with a note not to run anything quoted;
    - on a high or critical rule, if Warden couldn't run (spend cap, invalid replies), an analyst's benign becomes *suspicious* and notifies.
-6. **Record.** The incident is saved in the core database, then the detection is acknowledged on the Mac. A crash before the ack means a re-triage, never a lost detection. A detection that fails goes to the back of the queue. After three failed tries (the retries wait 1 and 20 minutes) it is saved as an incident marked "Not analysed", so it can't block newer ones; if the provider is down for the whole pass, nothing counts as a try. The console shows how many are being retried.
+6. **Record.** The incident is saved in the core database. The detection is acknowledged on the Mac last, after steps 7 and 8. A crash before the save means a re-triage, never a lost detection. A detection that fails goes to the back of the queue. After three failed tries (the retries wait 1 and 20 minutes) it is saved as an incident marked "Not analysed", so it can't block newer ones; if the provider is down for the whole pass, nothing counts as a try. The console shows how many are being retried.
 7. **Respond** (Phase 3). For *suspicious* or *malicious* decisions, each proposed action name (deduplicated, filtered to the agent's own domain) goes to the gateway; the result is stored on the incident. If a request was sent but nobody answered, the outcome is *unknown*. Each later pass reads the executor's action and approval records until they show what happened, or, once the command has expired, that there is no record of it. Nothing is sent again.
 8. **Notify.** If the decision says notify, ntfy gets a push with the headline, verdict and one line on what Bastion did (no paths); tapping it opens the incident or the Approvals page. An inconclusive finding on a high or critical rule always notifies. Everything else waits for the 08:30 daily digest.
 
@@ -324,7 +324,7 @@ Three HTTP APIs and two command-line tools connect the parts; every HTTP surface
 | `/v1/related-detections` | GET | Detections near a time |
 | `/v1/status` | GET | Heartbeat age and 24 h counts |
 | `/v1/detections/{id}/ack` | POST | Mark a detection triaged (the only Phase 2 write) |
-| `/v1/exec/status`, `actions`, `approvals` | GET | Executor state (only when the executor is enabled) |
+| `/v1/exec/status`, `action`, `actions`, `approvals` | GET | Executor state (only when the executor is enabled) |
 | `/v1/exec/command` | POST | Submit a signed command |
 | `/v1/exec/approval-options`, `approve`, `deny-options`, `deny`, `undo-options`, `undo` | POST | Passkey ceremonies for approvals, denials and undo |
 | `/v1/exec/passkey-options`, `passkey-register` | POST | Passkey enrollment with the one-time code |
@@ -342,12 +342,12 @@ Unknown routes or parameters are refused; POST bodies are capped at 64 KB.
 | `/approvals` | Mode, pending approvals, recent actions with undo and request-delete |
 | `/enroll` | Register a passkey with the one-time code |
 | `POST /api/enroll/options`, `/api/enroll/verify` | Relay enrollment to bastiond |
-| `POST /api/{approve\|undo}/{id}/options`, `/verify` | Relay passkey approval and undo |
+| `POST /api/{approve\|deny\|undo}/{id}/options`, `/verify` | Relay passkey approval, denial and undo |
 | `POST /api/request-delete/{id}` | Ask to delete a contained item (files a new request that still needs a passkey) |
 
 The console's API accepts only same-origin JSON (origin and `Sec-Fetch-Site` checked, ids validated); its CSP allows scripts and connections to its own origin only.
 
-**`bastion`** (Mac, most commands need sudo): `status`, `doctor`, `posture`, `whoowns`, `test-push`, `report`, `detections`, `enable-edge-api`, `backfill-index`, `enable-executor`, `gateway-keygen`, `autonomy`, `passkey`, `actions`, `approvals`, `approve`, `deny`, `undo`, `audit`, `rules`, `replay`.
+**`bastion`** (Mac, most commands need sudo): `status`, `doctor`, `console`, `posture`, `whoowns`, `test-push`, `report`, `detections`, `enable-edge-api`, `backfill-index`, `enable-executor`, `gateway-keygen`, `autonomy`, `passkey`, `actions`, `approvals`, `approve`, `deny`, `undo`, `audit`, `rules`, `replay`.
 
 **`bastion-core`** (containers): `run` (triage loop), `web` (console), `gateway`, `check` (edge, model, push, actions, budget), `eval` (labeled set), `digest`.
 
@@ -360,7 +360,7 @@ All telemetry stays on the Mac: three SQLite databases, two of them in the root-
 | `bastion.db` | `/Library/Application Support/Bastion` (root, 0700) | `events` (redacted OCSF, zlib bodies, lookup columns), `detections`, `baseline` (first-seen keys, known persistence), `checkpoints` (log offsets), `state` (install time, heartbeat) | Events 14 days, detections 90 days |
 | `executor.db` | Same folder, mode 0600 | `audit` (hash chain), `actions`, `approvals`, `challenges`, `passkeys`, `nonces`, `state` (mode, shadow start, enrollment code hash) | Kept |
 | `quarantine/` | Same folder | Quarantined files, named by action id | Until undone or deleted with approval |
-| `core.db` | `core-data` volume, `/data` in the core and web containers | `incidents`, `spend` (tokens and USD per call), `state` | Kept |
+| `core.db` | `core-data` volume, `/data` in the core and web containers | `incidents`, `spend` (tokens and USD per call), `triage_failures`, `pending_pushes`, `state` | Kept |
 | Phoenix traces | `phoenix-data` volume | Agent and model spans | Phoenix defaults |
 | ntfy cache | `ntfy-cache` volume | Recent pushes (titles and counts only) | ntfy defaults |
 

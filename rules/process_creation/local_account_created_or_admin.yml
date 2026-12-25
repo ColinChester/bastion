@@ -30,7 +30,10 @@ detection:
     Image|endswith:
       - '/dscl'
       - '/dseditgroup'
-  condition: sysadminctl or dscl_create or (admin_tool and admin_group)
+  dseditgroup_add:      # -t user is optional
+    Image|endswith: '/dseditgroup'
+    CommandLine|re: '\s-a\s.*\sadmin\s*$'
+  condition: sysadminctl or dscl_create or (admin_tool and admin_group) or dseditgroup_add
 falsepositives:
   - You creating a test account on purpose
 level: high

@@ -9,3 +9,5 @@ deploy/.gateway-key
 **/__pycache__
 .pytest_cache
 .ruff_cache
+deploy/vm/stack.local
+deploy/vm/*.local.yaml

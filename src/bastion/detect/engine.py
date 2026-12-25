@@ -46,6 +46,10 @@ _INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl"
 
 # -c, alone or ending a group of short options (-lc). Not -norc, -rcfile or dash's -sc.
 _CODE_FLAG = re.compile(r"-[a-np-rt-zA-Z]*c")
+# Options whose value is the next argument, which isn't a script.
+_SHELL_VALUE_FLAG = re.compile(r"[-+][A-Za-z]*[oO]|--?(?:rcfile|init-file)")
+_PYTHON_VALUE_FLAG = re.compile(r"-[A-Za-z]*[WX]")
+_STDIN_PATHS = ("/dev/stdin", "/dev/fd/0")
 
 
 def _basename(path: str) -> str:
@@ -59,14 +63,20 @@ def _reads_stdin(cmdline: str) -> bool:
     except ValueError:
         argv = cmdline.split()
     args = argv[1:]
-    if argv and _basename(argv[0]) not in ("perl", "ruby"):  # their -c only checks syntax
+    name = _basename(argv[0]) if argv else ""
+    if name not in ("perl", "ruby"):
+        takes_value = _PYTHON_VALUE_FLAG if name.startswith("python") else _SHELL_VALUE_FLAG
+        args = [a for prev, a in zip(["", *args], args, strict=False)
+                if not takes_value.fullmatch(prev)]
+    if name not in ("perl", "ruby"):  # their -c only checks syntax
         for i, arg in enumerate(args[:-1]):
             if _CODE_FLAG.fullmatch(arg) and not args[i + 1].startswith(("-", "+")):
                 # the rest is the code and its own arguments
                 return "-s" in args[:i] or "-" in args[:i]
     if "-s" in args or "-" in args:
         return True
-    return not any(not a.startswith("-") for a in args) and "-c" not in args
+    script = next((a for a in args if not a.startswith(("-", "+"))), None)
+    return script in (None, *_STDIN_PATHS) and "-c" not in args
 
 
 @dataclass

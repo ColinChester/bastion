@@ -23,15 +23,13 @@ detection:
       - 'curl '
       - 'wget '
   pipe:
-    CommandLine|contains:
-      - '| sh'
-      - '|sh'
-      - '| bash'
-      - '|bash'
-      - '| zsh'
-      - '|zsh'
-      - '$(curl'
-      - '`curl'
+    CommandLine|re:
+      # | sh, |bash, | /bin/zsh, | sudo -E bash (but not | shasum)
+      - '\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:/\S*/)?(?:env\s+)?(?:ba|z|da|k)?sh(?:\s|$|["'';)&|])'
+      # $(curl ...) and `curl ...`
+      - '(?:\$\(|`)\s*(?:/\S*/)?(?:curl|wget)\s'
+      # bash <(curl ...), source <(curl ...)
+      - '(?:\b(?:ba|z|da|k)?sh|\bsource|\s\.)\s+<\(\s*(?:/\S*/)?(?:curl|wget)\s'
   condition: fetch and pipe
 falsepositives:
   - Official installers you run on purpose (Homebrew, uv, rustup)
