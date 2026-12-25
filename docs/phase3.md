@@ -98,7 +98,7 @@ first altered or missing entry; `sudo bastion doctor` runs the same check.
 
 ```bash
 ./scripts/setup-phase3.sh
-sudo bastion passkey enroll      # then open https://<mac>.<tailnet>.ts.net/enroll
+sudo bastion passkey enroll      # then open https://<mac>.<tailnet>.ts.net:8444/enroll
 ```
 
 The script creates the signing key (it stays in `deploy/.env.gateway`, never printed),
@@ -117,5 +117,5 @@ shadow mode.
   following symlinks and records the hash of what it actually moved, but a racing writer
   could swap contents. Quarantine is reversible, which bounds the harm.
 - **Tide has no actions yet.** Network blocking needs LuLu integration (Phase 4).
-- **Passkeys are bound to the console's address.** If the Mac's Tailscale name changes,
+- **Passkeys are bound to the console's host name.** If the Mac's Tailscale name changes,
   re-run the setup script and enroll again.

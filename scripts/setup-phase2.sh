@@ -18,6 +18,7 @@ UPDATE=1
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 ENVF="$REPO/deploy/.env"
 COMPOSE=(docker compose -f "$REPO/deploy/docker-compose.yml")
+CONSOLE_PORT=8444   # not 443, which other apps such as T3 Code claim (issue 62)
 STEP=0
 
 step() { STEP=$((STEP + 1)); printf '\n\033[1m[%d] %s\033[0m\n' "$STEP" "$*"; }
@@ -82,7 +83,9 @@ if [[ -n "$TS" ]]; then
 fi
 if [[ -n "$TSNAME" ]]; then
   set_env NTFY_BASE_URL "https://$TSNAME:8443"
-  set_env BASTION_CONSOLE_URL "https://$TSNAME"
+  case "$(get_env BASTION_CONSOLE_URL)" in   # keep an address you set yourself
+    ""|"https://$TSNAME"|"https://$TSNAME/") set_env BASTION_CONSOLE_URL "https://$TSNAME:$CONSOLE_PORT" ;;
+  esac
   note "tailnet name: $TSNAME"
 else
   warn "Tailscale name not found; pushes will only work on this Mac until it is set."
@@ -104,9 +107,9 @@ step "Build and start the containers (the first build takes a few minutes)"
 
 step "Share the incident page and ntfy with your tailnet"
 if [[ -n "$TS" && -n "$TSNAME" ]]; then
-  if "$TS" serve --bg --https=443 http://127.0.0.1:8787 >/dev/null 2>&1 \
+  if "$TS" serve --bg --https=$CONSOLE_PORT http://127.0.0.1:8787 >/dev/null 2>&1 \
      && "$TS" serve --bg --https=8443 http://127.0.0.1:8090 >/dev/null 2>&1; then
-    note "incident page: https://$TSNAME"
+    note "incident page: https://$TSNAME:$CONSOLE_PORT"
     note "ntfy server:   https://$TSNAME:8443"
   else
     warn "tailscale serve failed. In the Tailscale admin console, turn on MagicDNS and"
@@ -123,7 +126,7 @@ sleep 5
 cat <<EOF2
 
 Done. What's running:
-  Incident page   http://localhost:8787${TSNAME:+   (phone: https://$TSNAME)}
+  Incident page   http://localhost:8787${TSNAME:+   (phone: https://$TSNAME:$CONSOLE_PORT)}
   Phoenix traces  http://localhost:6006
   ntfy            http://localhost:8090${TSNAME:+   (phone: https://$TSNAME:8443)}
 

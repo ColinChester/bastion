@@ -61,6 +61,6 @@ token = ""
 enabled = false
 command_public_key = ""
 rp_id = ""       # console host name; passkeys are bound to it
-origin = ""      # console address, e.g. https://<mac>.<tailnet>.ts.net
+origin = ""      # console address, e.g. https://<mac>.<tailnet>.ts.net:8444
 shadow_days = 14
 max_auto_actions_per_hour = 5

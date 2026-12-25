@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 62 | 2026-12-25 | Console, Install | `bastion console` opened T3 Code: both apps served on the Mac's Tailscale port 443 | fixed |
 | 61 | 2026-12-25 | Agents, Push, Detection | A rejected API key stopped all analysis for three weeks without a push or a digest; new Claude Code, Antigravity and T3 Code versions filled the queue | fixed |
 | 60 | 2026-12-25 | Collection, Detection, CLI, Core, Install | Full review: a long argument could stall bastiond, some secrets weren't redacted, arguments could fake Santa fields, reports followed symlinks as root, a failed ack lost the push, five missed command forms | fixed |
 | 59 | 2026-12-25 | Actions, Push | A confident verdict could move an installed program without asking; an inconclusive finding on a high rule never alerted; the push hid a waiting approval | fixed |
@@ -72,6 +73,22 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 62. The console's address opened another app
+
+**Symptom.** `bastion console` printed the right host name, but the page was a T3 Code error.
+Links in pushes and the approvals page went there too. `http://localhost:8787` still worked.
+
+**Cause.** Tailscale Serve gives each port of the Mac's name to one app. Bastion used 443, the
+default, and T3 Code's own Tailscale setting later claimed the same port.
+
+**Fix.** The console has its own port, 8444. `setup-phase3.sh` moves an existing install:
+it updates `deploy/.env`, Tailscale Serve and the executor's origin. Passkeys are tied to the
+host name, so they keep working. `bastion console` now warns when something else, or nothing,
+answers at its address.
+
+Tests: `test_console_says_when_something_else_answers`,
+`test_console_works_without_sudo_through_tailscale`.
 
 ## 61. Analysis stopped for three weeks and nothing said so
 
