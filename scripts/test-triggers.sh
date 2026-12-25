@@ -130,6 +130,7 @@ if [[ $WAIT -eq 0 ]]; then
   echo "     delete it afterwards: rm $PLIST)"
   rm -rf "$TMPD" "$HIDDEN" "$DL" "$CRED"
   [[ -n "$PROFILE" ]] && rm -f "$PROFILE"
+  [[ $MADE_SSH -eq 1 ]] && rmdir "$HOME/.ssh" 2>/dev/null || true
   exit 0
 fi
 

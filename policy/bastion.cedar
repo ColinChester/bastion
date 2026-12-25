@@ -105,7 +105,12 @@ when {
    resource.path like "/Library/Application Support/Bastion/*" ||
    resource.path like "/Applications/Santa.app/*" ||
    resource.path like "/Applications/LuLu.app/*" ||
+   resource.path like "/Applications/BlockBlock.app/*" ||
    resource.path like "/Applications/BlockBlock Helper.app/*" ||
+   resource.path like "/Library/Objective-See/*" ||
+   resource.path like "/Library/SystemExtensions/*" ||
    resource.path like "/Applications/Tailscale.app/*" ||
+   resource.path like "/opt/homebrew/Cellar/tailscale/*" ||
+   resource.path like "/usr/local/Cellar/tailscale/*" ||
    resource.path like "/Applications/OrbStack.app/*")
 };

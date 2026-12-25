@@ -78,7 +78,7 @@ for c in tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
 done
 TSNAME=""
 if [[ -n "$TS" ]]; then
-  TSNAME="$("$TS" status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
+  TSNAME="$("$TS" status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1 || true)"
 fi
 if [[ -n "$TSNAME" ]]; then
   set_env NTFY_BASE_URL "https://$TSNAME:8443"

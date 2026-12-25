@@ -168,11 +168,17 @@ def cmd_enable_edge_api(args, cfg) -> int:
     path.chmod(0o600)
     if args.token_file:
         out = Path(args.token_file)
-        out.write_text(token + "\n")
-        out.chmod(0o600)
-        uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
-        if uid and gid:
-            os.chown(out, int(uid), int(gid))
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
+            if uid and gid:
+                os.fchown(fd, int(uid), int(gid))
+        except Exception:
+            os.close(fd)
+            raise
+        with os.fdopen(fd, "w") as fh:
+            fh.write(token + "\n")
     print(f"Edge API enabled on {cfg.edge_api.bind}:{cfg.edge_api.port}. "
           "Restart bastiond to apply.")
     return 0
@@ -193,6 +199,7 @@ def _when(ms: int) -> str:
 def cmd_enable_executor(args, cfg) -> int:
     """Turn on the executor and record the gateway's public key and the console address."""
     from bastion.config import DEFAULT_CONFIG_PATH, ENV_CONFIG, set_toml_value
+    from bastion.executor.service import Executor
 
     if os.geteuid() != 0:
         sys.exit(_need_sudo("enable-executor"))
@@ -204,8 +211,12 @@ def cmd_enable_executor(args, cfg) -> int:
     text = set_toml_value(text, "executor", "origin", json.dumps(args.origin))
     path.write_text(text)
     path.chmod(0o600)
-    print("Executor enabled in shadow mode (it logs what it would do and changes nothing). "
-          "Restart bastiond to apply.")
+    mode = Executor(cfg).mode() if cfg.executor_db_path.exists() else "shadow"
+    if mode == "on":
+        print("Executor enabled (automatic containment is ON). Restart bastiond to apply.")
+    else:
+        print("Executor enabled in shadow mode (it logs what it would do and changes nothing). "
+              "Restart bastiond to apply.")
     return 0
 
 

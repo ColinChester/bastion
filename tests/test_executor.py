@@ -456,3 +456,76 @@ def test_deny_needs_a_passkey(ex):
     o = ex.deny_options(aid)
     assert ex.deny(aid, o["challenge_id"], key.sign(o["options"]))["status"] == "denied"
     assert ex.system.signals == []
+
+
+# ---- PR B: executor and policy hardening (issue 56) -----------------------------------
+
+def test_failed_restore_during_quarantine_swap_keeps_the_file(ex, tmp_path, monkeypatch):
+    import errno
+    import os
+
+    from bastion.executor.actions import Failed
+
+    real = tmp_path / "Users" / "colin" / "Downloads" / "evil"
+    real.parent.mkdir(parents=True, exist_ok=True)
+    real.write_bytes(b"original")
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"system file")
+    ex.cfg.executor.quarantine_roots = [str(tmp_path / "Users") + "/"]
+    real_rename = os.rename
+    calls = {"rename": 0}
+
+    def tricky_rename(src, dst):
+        calls["rename"] += 1
+        if calls["rename"] == 1:
+            # A different file is moved, and the original path becomes a symlink.
+            swap = real.with_name("swap")
+            swap.write_bytes(b"different content")
+            real_rename(swap, dst)
+            real.unlink()
+            real.symlink_to(victim)
+            return
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "rename", tricky_rename)
+    with pytest.raises(Failed, match="could not put it back, so it was kept at"):
+        ex.actions._do_quarantine({"path": str(real)}, "swap0001")
+    kept = ex.actions.vault / "swap0001" / "payload"
+    assert kept.read_bytes() == b"different content"
+    assert victim.read_bytes() == b"system file"   # nothing written through the symlink
+
+
+def test_deny_racing_approval_cannot_overwrite_approved_record(ex, monkeypatch):
+    import time
+
+    r = ex.handle_command(ex.signer.command(*SUSPEND, auto=False))
+    aid = r["approval_id"]
+    now = int(time.time() * 1000)
+    assert ex.store.claim_approval(aid, now) is True
+    # Simulate _deny passing _pending right before claim_approval ran.
+    monkeypatch.setattr(ex, "_pending", lambda _: None)
+    with pytest.raises(Rejected, match="already decided"):
+        ex._deny(aid, "cli")
+    assert ex.store.get_approval(aid)["status"] == "approved"
+
+
+def test_cedar_protects_every_executor_protected_prefix():
+    import re
+    from pathlib import Path
+
+    from bastion.config import ExecutorConfig
+    from bastion.core.gateway import Policy
+
+    policy_dir = Path(__file__).resolve().parents[1] / "policy"
+    text = (policy_dir / "bastion.cedar").read_text()
+    block = text.split('@id("protected-programs")', 1)[1]
+    cedar_prefixes = {p.removesuffix("*")
+                      for p in re.findall(r'resource\.path like "([^"]+)"', block)}
+    executor_prefixes = set(ExecutorConfig().protected_path_prefixes)
+    missing = sorted(executor_prefixes - cedar_prefixes)
+    assert missing == [], f"Cedar protected-programs missing: {missing}"
+    policy = Policy(policy_dir)
+    for prefix in sorted(executor_prefixes):
+        decision, why = policy.decide("sentry", "suspend_process",
+                                      {"path": prefix + "binary"}, "malicious", 1.0, "high")
+        assert decision == "deny" and "protected-programs" in why, prefix

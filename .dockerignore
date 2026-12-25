@@ -3,7 +3,9 @@
 build
 reports
 deploy/.env
+deploy/.env.gateway
 deploy/.edge-token
+deploy/.gateway-key
 **/__pycache__
 .pytest_cache
 .ruff_cache

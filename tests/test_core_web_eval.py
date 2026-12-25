@@ -171,6 +171,40 @@ def test_enable_edge_api_writes_config_and_token_file(tmp_path, monkeypatch, cap
     assert load_config(conf).edge_api.token == token
 
 
+def test_enable_edge_api_creates_token_file_with_0600_mode(tmp_path, monkeypatch):
+    conf = tmp_path / "config.toml"
+    conf.write_text('[notify]\nmode = "daily"\n')
+    token_file = tmp_path / "token"
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    real_open = os.open
+    modes = []
+
+    def tracking_open(path, flags, mode=0o777, *args, **kwargs):
+        if str(path) == str(token_file):
+            modes.append(mode & 0o777)
+        return real_open(path, flags, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", tracking_open)
+    assert cli.main(["--config", str(conf), "enable-edge-api",
+                     "--token-file", str(token_file)]) == 0
+    assert modes == [0o600]
+
+
+def test_enable_executor_reports_real_autonomy_mode(tmp_path, monkeypatch, capsys):
+    conf = tmp_path / "config.toml"
+    conf.write_text(f'data_dir = "{tmp_path / "data"}"\n')
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    args = ["--config", str(conf), "enable-executor", "--public-key", "k" * 44,
+            "--rp-id", "mac.test", "--origin", "https://mac.test"]
+    assert cli.main(args) == 0
+    assert "shadow mode" in capsys.readouterr().out
+    assert cli.main(["--config", str(conf), "autonomy", "on", "--force"]) == 0
+    capsys.readouterr()
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "ON" in out and "shadow mode" not in out
+
+
 def test_backfill_indexes_old_events(cfg):
     store, edge = _seed(cfg)
     store.db.execute("UPDATE events SET pid = NULL, ppid = NULL, proc_path = NULL, "

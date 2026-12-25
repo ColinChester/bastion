@@ -73,6 +73,10 @@ if [[ $DRY -eq 0 ]]; then
   ( while true; do sudo -n true; sleep 50; kill -0 "$$" 2>/dev/null || exit; done ) 2>/dev/null &
 fi
 
+PKG_TMP=""
+cleanup_pkg_tmp() { if [[ -n "$PKG_TMP" ]]; then rm -rf "$PKG_TMP"; fi; }
+trap cleanup_pkg_tmp EXIT
+
 # Download the latest GitHub release asset matching a regex, verify signature and
 # notarization, then install it. Falls back to a Homebrew cask if the API lookup fails.
 install_github_pkg() {
@@ -88,6 +92,7 @@ install_github_pkg() {
   fi
   note "Downloading $url"
   tmp="$(mktemp -d)"
+  PKG_TMP="$tmp"
   run curl -fL --progress-bar -o "$tmp/$name.pkg" "$url"
   if [[ $DRY -eq 0 ]]; then
     sig="$(pkgutil --check-signature "$tmp/$name.pkg" || true)"
@@ -99,6 +104,8 @@ install_github_pkg() {
       || die "$name package is not notarized by Apple; refusing to install: $gk"
   fi
   run sudo installer -pkg "$tmp/$name.pkg" -target /
+  rm -rf "$tmp"
+  PKG_TMP=""
 }
 
 # ---- 1. tools ------------------------------------------------------------------------

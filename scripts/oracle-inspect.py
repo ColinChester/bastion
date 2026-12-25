@@ -468,15 +468,17 @@ def cloud_guard_report() -> list[str]:
                "--lifecycle-state", "ACTIVE", "--all").get("data") or {}
     items = data.get("items") if isinstance(data, dict) else data
     problems = []
+    shown = 0
     for p in items or []:
         if p.get("lifecycle-detail") not in (None, "OPEN"):
             continue
+        shown += 1
         say(f"cloud-guard {(p.get('risk-level') or '?'):<8} {(p.get('detector-rule-id') or '?')}  "
             f"on {(p.get('resource-type') or '?')} {(p.get('resource-name') or '?')}  "
             f"last {str(p.get('time-last-detected') or '?')[:16]}")
         if p.get("risk-level") in ("CRITICAL", "HIGH"):
             problems.append(f"Cloud Guard {p.get('risk-level')}: {p.get('detector-rule-id')}")
-    if not items:
+    if not shown:
         say("cloud-guard no open problems")
     return problems
 

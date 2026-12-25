@@ -95,12 +95,13 @@ set_env "$GWF" BASTION_GATEWAY_TOKEN "$(get_env "$ENVF" BASTION_GATEWAY_TOKEN)"
 set_env "$GWF" BASTION_EDGE_TOKEN "$(get_env "$ENVF" BASTION_EDGE_TOKEN)"
 set_env "$ENVF" COMPOSE_PROFILES actions
 
-step "Turn on the executor in shadow mode"
+step "Turn on the executor"
 sudo "$BASTION" enable-executor --public-key "$PUB" --rp-id "$RP" --origin "$CONSOLE" \
   | sed 's/^/    /'
 sudo launchctl kickstart -k system/com.bastion.bastiond
 sleep 3
-sudo "$BASTION" autonomy status | sed 's/^/    /'
+AUTONOMY_STATUS="$(sudo "$BASTION" autonomy status)"
+printf '%s\n' "$AUTONOMY_STATUS" | sed 's/^/    /'
 
 step "Build and start the containers"
 "${COMPOSE[@]}" up -d --build 2>&1 | tail -8 | sed 's/^/    /'
@@ -110,7 +111,20 @@ sleep 5
 "${COMPOSE[@]}" exec -T core bastion-core check | sed 's/^/    /' || true
 sudo "$BASTION" doctor | grep -E "executor|passkey|audit" | sed 's/^/    /' || true
 
-cat <<EOF2
+if grep -q '^automatic containment: ON$' <<<"$AUTONOMY_STATUS"; then
+  cat <<EOF2
+
+Done. Automatic containment is ON.
+
+1. Register your passkey (once per device you want to approve from):
+     sudo bastion passkey enroll
+   then open  $CONSOLE/enroll  on your phone and type the code it prints.
+
+2. Turn automatic containment off again at any time:
+     sudo bastion autonomy off
+EOF2
+else
+  cat <<EOF2
 
 Done. Bastion is in SHADOW mode: it records what it would have done and changes nothing.
 
@@ -129,3 +143,4 @@ Done. Bastion is in SHADOW mode: it records what it would have done and changes 
 
 Try it safely now:  ./scripts/test-triggers.sh   (shadow entries appear, nothing changes)
 EOF2
+fi

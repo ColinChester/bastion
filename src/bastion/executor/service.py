@@ -381,7 +381,9 @@ class Executor:
 
     def _deny(self, approval_id: str, by: str) -> dict:
         self._pending(approval_id)
-        self.store.finish_approval(approval_id, "denied", f"denied via {by}", _now())
+        if not self.store.finish_approval(approval_id, "denied", f"denied via {by}", _now(),
+                                          only_pending=True):
+            raise Rejected("this request was already decided")
         self.store.audit("approval_denied", {"approval_id": approval_id, "by": by})
         return {"status": "denied", "approval_id": approval_id}
 
