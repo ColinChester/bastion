@@ -85,9 +85,10 @@ the queue was three developer tools: Claude Code now runs from `versions/bundles
 reads the item "Claude Code", Antigravity's CLI reads its own test item, and T3 Code keeps tools
 in `~/.t3`.
 
-**Fix.** After 8 failed passes in a row (about 45 minutes) a push names the reason, once a day.
-The digest goes out even when triage fails, and leads with it. The three tools have exact
-exceptions. The waiting detections were grouped and read by hand: all were known software.
+**Fix.** After 8 failed passes in a row (about 35 minutes) a push names the reason, once a day.
+The count survives a restart. The digest goes out even when triage fails, and leads with it.
+Claude Code's and Antigravity's exceptions match the whole command; T3 Code's is its folder, like
+the other tools. The waiting detections were grouped and read by hand: all were known software.
 
 Tests: `test_push_and_digest_say_when_analysis_has_stopped`,
 `test_digest_is_sent_while_triage_is_failing`,

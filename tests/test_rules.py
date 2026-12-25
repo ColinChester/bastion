@@ -552,6 +552,9 @@ AGY_PROBE = "security find-generic-password -s antigravity.plugins -wa agy-keych
     ("/Users/colin/.local/share/claude/versions/2.1.402", CLAUDE_READ, False),
     (BUNDLE, "security find-generic-password -w -s Claude Code Backup", True),   # another item
     (BUNDLE, "security find-generic-password -w -s Chrome Safe Storage", True),
+    (BUNDLE, 'security dump-keychain -d -s "Claude Code"', True),
+    (BUNDLE, 'security find-generic-password -w -s "Chrome Safe Storage" -s "Claude Code"', True),
+    (BUNDLE, "security find-internet-password -w -s example.com -s Claude Code", True),
     ("/Users/colin/Downloads/bundles/2.1.402@1.2/claude.app/Contents/MacOS/claude", CLAUDE_READ,
      True),
     ("/Users/colin/.local/bin/agy", AGY_PROBE, False),

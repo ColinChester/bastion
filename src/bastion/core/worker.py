@@ -40,6 +40,7 @@ TRIAGE_FROM = "triage_from_ms"
 LAST_DIGEST = "last_digest_date"
 CAP_NOTICE = "cap_notice_date"
 DOWN_NOTICE = "down_notice_date"
+DOWN_STATE = "down_state"        # [failed passes in a row, why], kept across restarts
 
 BATCH = 10                     # detections handled per pass
 PAGE = 100                     # the most the edge API returns at once
@@ -52,7 +53,7 @@ DEDUP_MS = 10 * 60_000         # how far back the executor reuses an earlier act
 SETTLE_DAYS = 7                # stop looking after this; the action stays "unknown"
 PUSH_RETRY_MS = (60_000, 300_000, 900_000, 3_600_000)
 MAX_PUSH_ATTEMPTS = 24
-DOWN_AFTER = 8                 # failed passes in a row; with the backoff, about 45 minutes awake
+DOWN_AFTER = 8                 # failed passes in a row; with the backoff, about 35 minutes awake
 
 
 class GatewayClient:
@@ -80,13 +81,13 @@ def _explain(exc: Exception) -> str:
     text = str(exc)
     if isinstance(exc, EdgeError):
         return "The agents can't reach bastiond on the Mac."
+    if not isinstance(exc, ModelError):
+        return "An unexpected error keeps stopping it; see the core container's log."
     if text.startswith(("AuthenticationError", "PermissionDeniedError")):
         return "The Anthropic API key was rejected. Put a new one in deploy/.env."
-    if "credit balance" in text:
+    if "credit balance" in text.lower():
         return "The Anthropic account is out of credit."
-    if isinstance(exc, ModelError):
-        return "The model provider isn't answering."
-    return "An unexpected error keeps stopping it; see the core container's log."
+    return "The model provider isn't answering."
 
 
 def _reaches_back(records: list[dict], key: str, limit: int, since_ms: int) -> bool:
@@ -122,14 +123,16 @@ class Worker:
         self.gateway = gateway
         self._push_pause_until = 0
         self._push_retry_at: dict[str, int] = {}
-        self._failures = 0         # passes in a row that failed
-        self._problem = ""         # why, once there have been DOWN_AFTER of them
+        # passes in a row that failed, and why once there have been DOWN_AFTER of them
+        self._failures, self._problem = json.loads(store.get_state(DOWN_STATE) or '[0, ""]')
 
     def _triage_failed(self, exc: Exception) -> None:
         self._failures += 1
-        if self._failures < DOWN_AFTER:
+        if self._failures >= DOWN_AFTER:
+            self._problem = _explain(exc)
+        self.store.set_state(DOWN_STATE, json.dumps([self._failures, self._problem]))
+        if not self._problem:
             return
-        self._problem = _explain(exc)
         today = datetime.now(self.store.tz).date().isoformat()
         if self.store.get_state(DOWN_NOTICE) != today and self.pusher.send(
                 "Bastion: analysis has stopped",
@@ -138,7 +141,9 @@ class Worker:
             self.store.set_state(DOWN_NOTICE, today)
 
     def _triage_worked(self) -> None:
-        self._failures, self._problem = 0, ""
+        if self._failures:
+            self._failures, self._problem = 0, ""
+            self.store.set_state(DOWN_STATE, '[0, ""]')
 
     def _push_incident(self, inc: Incident, *, settled: bool = False) -> None:
         if not self.pusher.enabled:

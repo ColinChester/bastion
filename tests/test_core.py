@@ -524,9 +524,24 @@ def test_push_and_digest_say_when_analysis_has_stopped(env):
     assert "API key was rejected" in body and "req_1" not in body
     title, body = digest_text(env["core"], None, env["settings"], problem=w._problem)
     assert title == "Bastion daily: analysis has stopped" and "Nothing was analysed" in body
+    again, _ = worker(env, model)                    # a restart doesn't forget it
+    assert again._problem == w._problem and again._failures == w._failures
     broken["on"] = False
     assert w.step(600) == env["settings"].poll_seconds and w._problem == ""
+    assert worker(env, model)[0]._problem == ""
     assert w_today == env["core"].get_state("down_notice_date")
+
+
+@pytest.mark.parametrize("exc,words", [
+    (EdgeError("x"), "can't reach bastiond"),
+    (ModelError("PermissionDeniedError: sk-x"), "API key was rejected"),
+    (ModelError("BadRequestError: Your Credit balance is too low"), "out of credit"),
+    (ModelError("APIConnectionError: sk-x"), "isn't answering"),
+    (ValueError("AuthenticationError: sk-x"), "unexpected error"),
+])
+def test_outage_reason_is_plain_and_never_the_raw_error(exc, words):
+    text = worker_mod._explain(exc)
+    assert words in text and "sk-x" not in text
 
 
 def test_digest_is_sent_while_triage_is_failing(env, monkeypatch):
