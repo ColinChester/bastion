@@ -13,6 +13,7 @@ only files a new request, which still has to be approved.
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 import time
@@ -24,6 +25,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from bastion.core import macstate
 from bastion.core.corestore import CoreStore
 from bastion.core.edge import EdgeError
 from bastion.core.settings import Settings
@@ -68,6 +70,20 @@ def create_app(settings: Settings, store: CoreStore | None = None, edge=None,
 
     @app.get("/healthz")
     def healthz():
+        return {"ok": True}
+
+    @app.post("/api/presence")
+    def presence(request: Request, body: dict = JSON_BODY):
+        """The Mac's heartbeat. It can only say "awake" or "asleep"."""
+        token = settings.presence_token
+        if len(token) < 32:
+            raise HTTPException(404, "not set up")
+        given = request.headers.get("authorization", "")
+        if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "unauthorized")
+        if set(body) != {"state"} or body["state"] not in macstate.STATES:
+            raise HTTPException(400, "bad state")
+        macstate.record(store, body["state"])
         return {"ok": True}
 
     @app.get("/", response_class=HTMLResponse)

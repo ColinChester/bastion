@@ -27,6 +27,7 @@ from bastion.detect.engine import INSTALL_KEY, DetectionEngine
 from bastion.edge_api import start_edge_api
 from bastion.normalize import Normalizer
 from bastion.notify import Notifier, daily_summary_text
+from bastion.presence import start_presence
 from bastion.redact import Redactor
 from bastion.store import Store
 
@@ -168,6 +169,7 @@ async def run(cfg: Config) -> None:
                                          name="unified_log"))
 
     edge = start_edge_api(cfg)
+    start_presence(cfg.presence)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -200,6 +202,8 @@ def setup_logging(log_file: Path | None, verbose: bool = False) -> None:
                                                          backupCount=3)]
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # It logs every request with its address: one heartbeat a minute, and the push topic.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def main(argv: list[str] | None = None) -> None:

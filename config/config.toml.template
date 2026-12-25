@@ -53,6 +53,12 @@ bind = "127.0.0.1"
 port = 8765
 token = ""
 
+[presence]
+# Every minute bastiond tells the core whether this Mac is awake or asleep, so silence means
+# something. scripts/setup-phase3.sh fills this in. The url must be https or this Mac.
+url = ""
+token = ""
+
 [executor]
 # Phase 3: the part of bastiond that can change the system. Off until
 # scripts/setup-phase3.sh turns it on. It accepts only commands signed by the gateway's

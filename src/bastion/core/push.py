@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 
 import httpx
 
@@ -119,9 +120,10 @@ def response_line(inc: Incident) -> str:
 
 
 def digest_text(store: CoreStore, status: dict | None, settings: Settings,
-                now_ms: int | None = None, problem: str = "") -> tuple[str, str]:
+                now_ms: int | None = None, problem: str = "",
+                asleep_since_ms: int | None = None) -> tuple[str, str]:
     """(title, body) for the daily digest. Counts and headlines only. `problem` says why
-    triage isn't working, if it isn't."""
+    triage isn't working, if it isn't. `asleep_since_ms`: the Mac said it went to sleep."""
     now_ms = now_ms or int(time.time() * 1000)
     since = now_ms - 86_400_000
     counts = store.verdict_counts(since)
@@ -153,6 +155,9 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
         else:
             ev = sum((status.get("events_24h") or {}).values())
             lines.append(f"Sensors healthy ({ev:,} events).")
+    elif asleep_since_ms is not None:
+        since_text = datetime.fromtimestamp(asleep_since_ms / 1000, store.tz)
+        lines.append(f"The Mac has been asleep since {since_text:%b %-d, %H:%M}.")
     else:
         lines.append("⚠ Could not reach bastiond on the Mac.")
     lines.append(f"Model spend: ${store.spend_since(since):.2f} in the last 24 h, "

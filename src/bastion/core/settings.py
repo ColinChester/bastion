@@ -50,6 +50,8 @@ class Settings:
     # Phase 3: where proposed actions go. Empty = observe only (nothing is proposed).
     gateway_url: str = ""
     gateway_token: str = ""
+    # The Mac's heartbeat must carry this. Empty = the console takes no heartbeats.
+    presence_token: str = ""
     prices: dict[str, tuple[float, float, float, float]] = field(
         default_factory=lambda: dict(DEFAULT_PRICES))
 
@@ -79,4 +81,5 @@ class Settings:
             console_url=e("BASTION_CONSOLE_URL", "").rstrip("/"),
             gateway_url=e("BASTION_GATEWAY_URL", "").rstrip("/"),
             gateway_token=e("BASTION_GATEWAY_TOKEN", ""),
+            presence_token=e("BASTION_PRESENCE_TOKEN", ""),
         )

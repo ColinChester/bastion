@@ -144,6 +144,7 @@ The core container (`bastion-core run`) polls bastiond every 15 s for untriaged 
 6. **Record.** The incident is saved in the core database. The detection is acknowledged on the Mac last, after steps 7 and 8. A crash before the save means a re-triage, never a lost detection. A detection that fails goes to the back of the queue. After three failed tries (the retries wait 1 and 20 minutes) it is saved as an incident marked "Not analysed", so it can't block newer ones; if the provider is down for the whole pass, nothing counts as a try. The console shows how many are being retried.
 7. **Respond** (Phase 3). For *suspicious* or *malicious* decisions, each proposed action name (deduplicated, filtered to the agent's own domain) goes to the gateway; the result is stored on the incident. If a request was sent but nobody answered, the outcome is *unknown*. Each later pass reads the executor's action and approval records until they show what happened, or, once the command has expired, that there is no record of it. Nothing is sent again.
 8. **Notify.** If the decision says notify, ntfy gets a push with the headline, verdict and one line on what Bastion did (no paths); tapping it opens the incident or the Approvals page. An inconclusive finding on a high or critical rule always notifies. Everything else waits for the 08:30 daily digest. If triage keeps failing for about 35 minutes (a rejected API key, no provider, no bastiond), a push says so once a day, and the digest still goes out and says it too.
+9. **Watch the Mac.** bastiond posts a heartbeat to the console every minute, and says when macOS is about to sleep (`power.py`, `presence.py`). While the Mac is asleep, an unanswered poll isn't an outage and the digest says it's asleep. The short dark wakes overnight still count as asleep. After 15 minutes without a heartbeat, a sleep message or an answer from bastiond, one push says the Mac went silent. Anyone who can read the token on the Mac (root, or your account through `deploy/.env`) could send a false "asleep", so whenever bastiond doesn't answer, the digest says since when the Mac has been asleep.
 
 **Agent tools** (`core/tools.py`): each is one typed edge API query, with results cut at 6,000 characters.
 
@@ -341,6 +342,7 @@ Unknown routes or parameters are refused; POST bodies are capped at 64 KB.
 | `/incident/{id}` | Incident page: verdicts, evidence, tool calls, cost, "What Bastion did" |
 | `/approvals` | Mode, pending approvals, recent actions with undo and request-delete |
 | `/enroll` | Register a passkey with the one-time code |
+| `POST /api/presence` | The Mac's heartbeat: `awake` or `asleep`, with its own token (`BASTION_PRESENCE_TOKEN`) |
 | `POST /api/enroll/options`, `/api/enroll/verify` | Relay enrollment to bastiond |
 | `POST /api/{approve\|deny\|undo}/{id}/options`, `/verify` | Relay passkey approval, denial and undo |
 | `POST /api/request-delete/{id}` | Ask to delete a contained item (files a new request that still needs a passkey) |

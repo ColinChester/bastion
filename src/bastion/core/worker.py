@@ -24,6 +24,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 
+from bastion.core import macstate
 from bastion.core.agents import failed_finding
 from bastion.core.corestore import CoreStore
 from bastion.core.edge import Edge, EdgeError, never_ran
@@ -40,6 +41,8 @@ TRIAGE_FROM = "triage_from_ms"
 LAST_DIGEST = "last_digest_date"
 CAP_NOTICE = "cap_notice_date"
 DOWN_NOTICE = "down_notice_date"
+SILENT_NOTICE = "silent_notice"    # the last heartbeat before the silence already pushed
+ASLEEP_WAIT_S = 60                 # between tries while the Mac can't be expected to answer
 DOWN_STATE = "down_state"        # [failed passes in a row, why], kept across restarts
 
 BATCH = 10                     # detections handled per pass
@@ -122,6 +125,8 @@ class Worker:
         self.pusher = pusher or Pusher(settings)
         self.gateway = gateway
         self._push_pause_until = 0
+        self._clock_offset: int | None = None   # wall clock minus running time
+        self._watching_from = 0
         self._push_retry_at: dict[str, int] = {}
         # passes in a row that failed, and why once there have been DOWN_AFTER of them
         self._failures, self._problem = json.loads(store.get_state(DOWN_STATE) or '[0, ""]')
@@ -144,6 +149,51 @@ class Worker:
         if self._failures:
             self._failures, self._problem = 0, ""
             self.store.set_state(DOWN_STATE, '[0, ""]')
+
+    def _mac_expected_away(self) -> bool:
+        """Asleep, or gone quiet altogether: then the silence alert covers it."""
+        mac = macstate.load(self.store)
+        if mac is None or mac.asleep:
+            return mac is not None
+        return mac.late(int(time.time() * 1000)) and not self._edge_answers()
+
+    def _edge_answers(self) -> bool:
+        try:
+            self.edge.query("status")
+            return True
+        except EdgeError:
+            return False
+
+    def watch_mac(self, now_ms: int | None = None, running_ms: int | None = None) -> None:
+        """Push once if the Mac stops sending heartbeats without saying it's going to sleep.
+        A killed bastiond looks exactly like this."""
+        now_ms = now_ms or int(time.time() * 1000)
+        running_ms = running_ms or int(time.monotonic() * 1000)
+        # The running time stands still while the core sleeps. So if the wall clock moved on
+        # without it, the core slept or its clock was changed, and it can't tell how long the
+        # Mac has been quiet: count from here, as after a start.
+        offset = now_ms - running_ms
+        if self._clock_offset is None or abs(offset - self._clock_offset) > 60_000:
+            self._watching_from = now_ms
+        self._clock_offset = offset
+        mac = macstate.load(self.store)
+        if mac is None or mac.asleep:
+            return
+        seen_ms = mac.seen_ms if mac.seen_ms <= now_ms else 0   # the clock was set back
+        if now_ms - max(seen_ms, self._watching_from) < macstate.SILENT_MS:
+            return
+        if self.store.get_state(SILENT_NOTICE) == str(mac.seen_ms):
+            return
+        if self._edge_answers():   # so only the heartbeat is failing
+            return
+        minutes = (now_ms - (seen_ms or self._watching_from)) // 60_000
+        if self.pusher.send(
+                "Bastion: your Mac went silent",
+                f"No sign of bastiond for {minutes} minutes, and the Mac didn't say it was "
+                "going to sleep. If you shut it down or it lost its connection, that's why. "
+                "Otherwise check that Bastion is still running on it.",
+                priority="high", tags="warning", click=self.s.console_url):
+            self.store.set_state(SILENT_NOTICE, str(mac.seen_ms))
 
     def _push_incident(self, inc: Incident, *, settled: bool = False) -> None:
         if not self.pusher.enabled:
@@ -443,7 +493,9 @@ class Worker:
             status = self.edge.query("status")
         except EdgeError:
             status = None
-        title, body = digest_text(self.store, status, self.s, problem=self._problem)
+        mac = macstate.load(self.store)
+        title, body = digest_text(self.store, status, self.s, problem=self._problem,
+                                  asleep_since_ms=mac.since_ms if mac and mac.asleep else None)
         if not self.pusher.send(title, body, priority="low", tags="shield",
                                 click=self.s.console_url):
             self._push_retry_at[LAST_DIGEST] = now_ms + PUSH_RETRY_MS[0]
@@ -459,15 +511,23 @@ class Worker:
             self._triage_worked()
             wait = self.s.poll_seconds
         except Exception as exc:
-            wait = min(max(backoff * 2, 30), 600)
-            if isinstance(exc, (EdgeError, ModelError)):
+            away = isinstance(exc, EdgeError) and self._mac_expected_away()
+            wait = ASLEEP_WAIT_S if away else min(max(backoff * 2, 30), 600)
+            if away:
+                log.debug("the Mac is asleep or silent; trying again in %d s", wait)
+            elif isinstance(exc, (EdgeError, ModelError)):
                 log.warning("%s; retrying in %d s", exc, wait)
             else:
                 log.exception("unexpected error in triage loop; retrying in %d s", wait)
             try:
-                self._triage_failed(exc)
+                if not away:
+                    self._triage_failed(exc)
             except sqlite3.Error:
                 log.warning("could not record that triage is failing", exc_info=True)
+        try:
+            self.watch_mac()
+        except Exception:
+            log.exception("checking the Mac's heartbeat failed")
         try:   # also when triage failed: a missing digest looks like a quiet day
             self.maybe_digest()
         except Exception:

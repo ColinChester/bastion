@@ -88,6 +88,14 @@ def cmd_check(args, s: Settings) -> int:
     except EdgeError as exc:
         line(False, "edge api", f"{exc}. Is bastiond running with [edge_api] enabled, and "
              "does BASTION_EDGE_TOKEN match?")
+    if s.presence_token:
+        from bastion.core import macstate
+
+        mac = macstate.load(CoreStore(s.db_path, s.timezone))
+        age = (int(time.time() * 1000) - mac.seen_ms) // 1000 if mac else None
+        line(age is not None and 0 <= age < 180, "heartbeat",
+             f"the Mac said it is {mac.state} {age} s ago" if mac else
+             "none from the Mac yet (it sends one a minute)")
     if os.environ.get("ANTHROPIC_API_KEY"):
         try:
             from bastion.core.models import AnthropicClient, cost_usd

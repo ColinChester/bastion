@@ -63,6 +63,13 @@ class EdgeApiConfig:
 
 
 @dataclass
+class PresenceConfig:
+    """Where bastiond sends its heartbeat (see presence.py). Off until a url is set."""
+    url: str = ""
+    token: str = ""
+
+
+@dataclass
 class ExecutorConfig:
     """Phase 3: the only code that changes the system. Off until set up."""
     enabled: bool = False
@@ -141,6 +148,7 @@ class Config:
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     baseline: BaselineConfig = field(default_factory=BaselineConfig)
     edge_api: EdgeApiConfig = field(default_factory=EdgeApiConfig)
+    presence: PresenceConfig = field(default_factory=PresenceConfig)
     executor: ExecutorConfig = field(default_factory=ExecutorConfig)
     extra_redaction_patterns: list[str] = field(default_factory=list)
     detection_dedupe_seconds: int = 60
