@@ -1,5 +1,7 @@
 # Creating the Oracle Cloud VM (Phase 0)
 
+> A move to AWS instead is proposed in [aws-plan.md](aws-plan.md).
+
 The VM hosts the orchestrator, event bus, ntfy and the web console from Phase 4 on.
 It's requested now because Ampere (Arm) capacity is often unavailable for days.
 Nothing runs on it until Phase 4. It only needs to exist and be reachable over Tailscale.
