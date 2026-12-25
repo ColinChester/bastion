@@ -205,7 +205,7 @@ def cmd_enable_presence(args, cfg) -> int:
     if os.geteuid() != 0:
         sys.exit(_need_sudo("enable-presence"))
     token = sys.stdin.readline().strip()
-    if len(token) < 32 or not token.isalnum():
+    if len(token) < 32 or not (token.isascii() and token.isalnum()):
         sys.exit("Give a token of at least 32 letters and digits on stdin.")
     if not allowed_url(args.url):
         sys.exit("The url must be https, or http on this Mac.")

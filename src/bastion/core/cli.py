@@ -93,7 +93,7 @@ def cmd_check(args, s: Settings) -> int:
 
         mac = macstate.load(CoreStore(s.db_path, s.timezone))
         age = (int(time.time() * 1000) - mac.seen_ms) // 1000 if mac else None
-        line(age is not None and age < 180, "heartbeat",
+        line(age is not None and 0 <= age < 180, "heartbeat",
              f"the Mac said it is {mac.state} {age} s ago" if mac else
              "none from the Mac yet (it sends one a minute)")
     if os.environ.get("ANTHROPIC_API_KEY"):

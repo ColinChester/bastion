@@ -110,8 +110,8 @@ Each is a pull request with tests.
 
 - [x] **Sleep handling** (built; it runs on the Mac first)**:** the core only polls the Mac today, so a sleeping Mac can't tell it
       anything. Add a small endpoint with its own token on the server, where bastiond posts a
-      heartbeat every minute and a message on sleep and wake. The core counts an unreachable Mac
-      separately from a failing model, stays quiet (digest included) while the Mac sleeps, and
+      heartbeat every minute and a message on sleep and wake. The core doesn't count an
+      unreachable Mac as an outage while it sleeps, stays quiet (digest included) while the Mac sleeps, and
       alerts after 15 minutes of silence without a sleep message. This is the dead-man's switch,
       moved to the front of Phase 4; NATS can carry it later.
 - [ ] **`deploy/docker-compose.aws.yml`:** core, web and ntfy only, never on the host's network;

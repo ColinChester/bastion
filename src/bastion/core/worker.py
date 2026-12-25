@@ -125,7 +125,8 @@ class Worker:
         self.pusher = pusher or Pusher(settings)
         self.gateway = gateway
         self._push_pause_until = 0
-        self._watched_ms = self._watching_from = 0
+        self._clock_offset: int | None = None   # wall clock minus running time
+        self._watching_from = 0
         self._push_retry_at: dict[str, int] = {}
         # passes in a row that failed, and why once there have been DOWN_AFTER of them
         self._failures, self._problem = json.loads(store.get_state(DOWN_STATE) or '[0, ""]')
@@ -150,31 +151,42 @@ class Worker:
             self.store.set_state(DOWN_STATE, '[0, ""]')
 
     def _mac_expected_away(self) -> bool:
+        """Asleep, or gone quiet altogether: then the silence alert covers it."""
         mac = macstate.load(self.store)
-        return mac is not None and mac.unreachable_is_expected(int(time.time() * 1000))
+        if mac is None or mac.asleep:
+            return mac is not None
+        return mac.late(int(time.time() * 1000)) and not self._edge_answers()
 
-    def watch_mac(self, now_ms: int | None = None) -> None:
+    def _edge_answers(self) -> bool:
+        try:
+            self.edge.query("status")
+            return True
+        except EdgeError:
+            return False
+
+    def watch_mac(self, now_ms: int | None = None, running_ms: int | None = None) -> None:
         """Push once if the Mac stops sending heartbeats without saying it's going to sleep.
         A killed bastiond looks exactly like this."""
         now_ms = now_ms or int(time.time() * 1000)
-        # After a gap the core itself was stopped or asleep, so it can't tell how long the Mac
-        # has been quiet: count from here. The loop never waits longer than 10 minutes.
-        if now_ms - self._watched_ms > 12 * 60_000:
+        running_ms = running_ms or int(time.monotonic() * 1000)
+        # The running time stands still while the core sleeps. So if the wall clock moved on
+        # without it, the core slept or its clock was changed, and it can't tell how long the
+        # Mac has been quiet: count from here, as after a start.
+        offset = now_ms - running_ms
+        if self._clock_offset is None or abs(offset - self._clock_offset) > 60_000:
             self._watching_from = now_ms
-        self._watched_ms = now_ms
+        self._clock_offset = offset
         mac = macstate.load(self.store)
         if mac is None or mac.asleep:
             return
-        if now_ms - max(mac.seen_ms, self._watching_from) < macstate.SILENT_MS:
+        seen_ms = mac.seen_ms if mac.seen_ms <= now_ms else 0   # the clock was set back
+        if now_ms - max(seen_ms, self._watching_from) < macstate.SILENT_MS:
             return
         if self.store.get_state(SILENT_NOTICE) == str(mac.seen_ms):
             return
-        try:
-            self.edge.query("status")
-            return            # bastiond answers, so only its heartbeat is failing
-        except EdgeError:
-            pass
-        minutes = (now_ms - mac.seen_ms) // 60_000
+        if self._edge_answers():   # so only the heartbeat is failing
+            return
+        minutes = (now_ms - (seen_ms or self._watching_from)) // 60_000
         if self.pusher.send(
                 "Bastion: your Mac went silent",
                 f"No sign of bastiond for {minutes} minutes, and the Mac didn't say it was "

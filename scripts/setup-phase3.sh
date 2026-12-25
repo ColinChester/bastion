@@ -60,8 +60,8 @@ if [[ $UPDATE -eq 1 ]]; then
 else
   note "skipped (--no-update)"
 fi
-"$BASTION" gateway-keygen --help >/dev/null 2>&1 \
-  || die "The installed bastion is older than Phase 3. Re-run without --no-update."
+"$BASTION" enable-presence --help >/dev/null 2>&1 \
+  || die "The installed bastion is too old for this script. Re-run without --no-update."
 
 step "Console address (passkeys are tied to it)"
 CONSOLE="$(get_env "$ENVF" BASTION_CONSOLE_URL)"

@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import sys
+import threading
 import time
 
 import httpx
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_core import env, standard_script, start_at_zero, worker  # noqa: F401  (fixture)
 
-from bastion import cli, power
+from bastion import cli, power, presence
 from bastion.config import PresenceConfig, load_config
 from bastion.core import macstate
 from bastion.core.edge import EdgeError
@@ -57,6 +58,7 @@ def test_dark_wakes_overnight_still_say_asleep():
     r, sent = reporter()
     allowed = []
     power.handle(power.WILL_SLEEP, lambda: allowed.append(1), r.going_to_sleep, r.woke)
+    power.handle(0xE0000320, lambda: allowed.append(3), r.going_to_sleep, r.woke)  # will power on
     r.send()                     # a dark wake
     r.send()
     power.handle(power.HAS_POWERED_ON, lambda: allowed.append(2), r.going_to_sleep, r.woke)
@@ -75,6 +77,34 @@ def test_sleep_is_always_allowed_even_if_the_message_fails():
         power.handle(message, lambda: allowed.append(1), boom, boom)
     power.handle(power.HAS_POWERED_ON, lambda: allowed.append(1), boom, boom)
     assert len(allowed) == 2
+
+
+def test_a_stuck_network_does_not_hold_up_sleep(monkeypatch):
+    monkeypatch.setattr(presence, "SLEEP_WAIT_S", 0.05)
+    r, sent = reporter()
+    stuck, allowed = threading.Event(), []
+    monkeypatch.setattr(r._http, "post", lambda *a, **k: stuck.wait(10) and httpx.Response(200))
+    start = time.monotonic()
+    power.handle(power.WILL_SLEEP, lambda: allowed.append(1), r.going_to_sleep, r.woke)
+    assert allowed == [1] and time.monotonic() - start < 5
+    stuck.set()
+
+
+def test_a_wake_is_sent_at_once(monkeypatch):
+    r, sent = reporter()
+    monkeypatch.setattr(power, "watch", lambda *_: True)
+    r.state = "asleep"
+    r.start()
+
+    def wait_for(state):
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not (sent and sent[-1][1]["state"] == state):
+            time.sleep(0.01)
+        return sent[-1][1]["state"] == state
+
+    assert wait_for("asleep")
+    r.woke()
+    assert wait_for("awake")
 
 
 def test_failures_are_logged_once_per_change_without_the_token(caplog):
@@ -121,6 +151,13 @@ def test_enable_presence_reads_the_token_from_stdin(monkeypatch, tmp_path, capsy
     monkeypatch.setattr(sys, "stdin", io.StringIO(TOKEN + "\n"))
     with pytest.raises(SystemExit):
         cli.main([*args, "http://vm.example.ts.net"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("é" * 32 + "\n"))
+    with pytest.raises(SystemExit):
+        cli.main([*args, "http://127.0.0.1:8787"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("b" * 64 + "\n"))   # a second run replaces it
+    assert cli.main([*args, "http://127.0.0.1:8787"]) == 0
+    assert load_config(path).presence.token == "b" * 64
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 # ---- the console endpoint -------------------------------------------------------------
@@ -169,7 +206,7 @@ def quiet(env, monkeypatch):  # noqa: F811
 
 def run_watch(w, start, minutes):
     for m in range(minutes + 1):
-        w.watch_mac(start + m * MIN)
+        w.watch_mac(start + m * MIN, start + m * MIN)
 
 
 def test_a_sleeping_mac_is_not_an_outage(quiet):
@@ -214,10 +251,50 @@ def test_a_core_that_slept_too_does_not_blame_the_mac(quiet):
     w, env = quiet  # noqa: F811
     t = 1_000_000_000_000
     macstate.record(env["core"], "awake", t)
-    w.watch_mac(t)
-    w.watch_mac(t + 8 * 60 * MIN)
-    w.watch_mac(t + 8 * 60 * MIN + 14 * MIN - 2 * MIN)
+    w.watch_mac(t, MIN)
+    woke = t + 8 * 60 * MIN
+    w.watch_mac(woke, 2 * MIN)               # running time stood still
+    w.watch_mac(woke + 14 * MIN, 16 * MIN)
     assert env["pushes"] == []
+    w.watch_mac(woke + 15 * MIN, 17 * MIN)   # but if it stays silent, say so
+    assert len(env["pushes"]) == 1
+
+
+def test_slow_passes_do_not_postpone_the_silence_alert(quiet):
+    w, env = quiet  # noqa: F811
+    t = 1_000_000_000_000
+    macstate.record(env["core"], "awake", t)
+    for m in (0, 13, 26):
+        w.watch_mac(t + m * MIN, t + m * MIN)
+    assert len(env["pushes"]) == 1
+
+
+def test_a_clock_set_back_does_not_hide_silence(quiet):
+    w, env = quiet  # noqa: F811
+    t = 1_000_000_000_000
+    macstate.record(env["core"], "awake", t)
+    w.watch_mac(t, t)
+    for m in range(16):
+        w.watch_mac(t - 60 * MIN + m * MIN, t + m * MIN)
+    [push] = env["pushes"]
+    assert "for 15 minutes" in push.content.decode()
+
+
+def test_failing_queries_count_while_bastiond_answers(quiet, monkeypatch):
+    """A late heartbeat alone must not hide that detections can't be read."""
+    w, env = quiet  # noqa: F811
+    macstate.record(env["core"], "awake", 1)
+    w.step(15)
+    assert w._failures == 0      # nothing answers: the silence alert covers it
+
+    def only_status(name, **_):
+        if name != "status":
+            raise EdgeError("HTTP 500")
+        return {}
+
+    monkeypatch.setattr(env["edge"], "query", only_status)
+    w.step(15)
+    assert w._failures == 1
 
 
 def test_awake_mac_with_a_broken_connection_is_still_an_outage(quiet):

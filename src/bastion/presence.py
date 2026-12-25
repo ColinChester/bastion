@@ -18,7 +18,8 @@ log = logging.getLogger(__name__)
 
 EVERY_S = 60
 RETRY_S = 10      # after a failure, such as Wi-Fi not being back yet after a wake
-TIMEOUT_S = 4     # macOS waits for the "going to sleep" message, so keep this short
+TIMEOUT_S = 4
+SLEEP_WAIT_S = 5  # the longest macOS is held up for the "going to sleep" message
 
 
 def allowed_url(url: str) -> bool:
@@ -59,7 +60,10 @@ class Reporter:
 
     def going_to_sleep(self) -> None:
         self.state = "asleep"
-        self.send()
+        # In a thread, because a stuck name lookup has no timeout of its own.
+        sender = threading.Thread(target=self.send, name="presence-sleep", daemon=True)
+        sender.start()
+        sender.join(SLEEP_WAIT_S)
 
     def woke(self) -> None:
         self.state = "awake"
