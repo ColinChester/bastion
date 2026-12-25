@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 56 | 2026-12-25 | Actions, Install | Quarantine swap message, deny/approve race, five Cedar protected paths missing, setup mode message, Tailscale fallback, `.dockerignore`, edge token file mode and script cleanup | fixed |
 | 55 | 2026-12-25 | Core | Lost pushes on ntfy outage, re-asked denied deletes, hidden state DB errors, short gateway token fallback, follow-up limit, bad edge JSON, digest label and tool text | fixed |
 | 54 | 2026-12-25 | Actions | A containment that timed out was reported as "nothing was done" | fixed |
 | 53 | 2026-12-25 | Agents | One detection that always failed blocked every newer one | fixed |
@@ -66,6 +67,51 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 56. Executor, policy and setup script fixes from code audit
+
+**Symptom.** Eight issues in the executor, Cedar policy, CLI and setup/inspection scripts:
+- A swapped file during a cross-disk quarantine could raise "it was put back" even when
+  `os.rename` back failed.
+- A deny racing an approval could overwrite an already-claimed `approved` row with `denied`.
+- `policy/bastion.cedar`'s `protected-programs` rule omitted five prefixes that
+  `ExecutorConfig.protected_path_prefixes` already protected (`BlockBlock.app`,
+  `/Library/Objective-See/`, `/Library/SystemExtensions/`, and Tailscale's Homebrew Cellar
+  directories).
+- `bastion enable-executor` and `scripts/setup-phase3.sh` always printed "shadow mode" even
+  when autonomy was already on.
+- `scripts/setup-phase2.sh` could exit under `set -euo pipefail` if `tailscale status --json`
+  failed instead of falling back to localhost.
+- `.dockerignore` omitted `deploy/.env.gateway` and `deploy/.gateway-key`.
+- `bastion enable-edge-api --token-file` wrote the file with default permissions before
+  calling `chmod(0o600)`.
+- `scripts/bootstrap.sh` left its downloaded package temp folder behind;
+  `scripts/test-triggers.sh --no-wait` could leave an empty `~/.ssh`;
+  `scripts/oracle-inspect.py cloud-guard` printed nothing when every returned problem was
+  already closed.
+
+**Cause.** Put-back errors were suppressed; `finish_approval` accepted `approved` even for
+denials; the Cedar and executor protected lists had no test keeping them in sync; setup
+messages assumed shadow mode; the Tailscale pipeline lacked `|| true`; `.dockerignore`
+predated Phase 3; `Path.write_text` creates files with umask before `chmod`; and the three
+scripts missed cleanup/empty-output cases.
+
+**Fix.** Tried cross-disk copy+unlink when restoring a swapped file and reported honestly if
+putting it back failed. Added `only_pending=True` to `ExecStore.finish_approval` and used it
+in `Executor._deny`. Added the five missing prefixes to `policy/bastion.cedar` and a test
+comparing both lists and evaluating `Policy.decide`. Reported the real autonomy mode in
+`cmd_enable_executor` and `setup-phase3.sh`. Added `|| true` to the Tailscale lookup in
+`setup-phase2.sh`. Added `deploy/.env.gateway` and `deploy/.gateway-key` to `.dockerignore`.
+Created the edge token file with `os.open(..., 0o600)`, `os.fchmod` and `os.fchown`. Added
+temp-dir cleanup in `bootstrap.sh`, empty `~/.ssh` removal in `test-triggers.sh --no-wait`,
+and a `shown` counter in `cloud_guard_report`.
+
+Test: `test_failed_restore_during_quarantine_swap_does_not_claim_put_back`,
+`test_deny_racing_approval_cannot_overwrite_approved_record`,
+`test_cedar_protects_every_executor_protected_prefix`,
+`test_enable_edge_api_creates_token_file_with_0600_mode`,
+`test_enable_executor_reports_real_autonomy_mode`,
+`test_cloud_guard_all_resolved_prints_no_open_problems`.
 
 ## 55. Core reliability fixes from code audit
 

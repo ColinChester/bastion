@@ -212,10 +212,12 @@ class ExecStore:
             "AND status = 'pending' AND expires_ms > ?", (now_ms, approval_id, now_ms))
         return cur.rowcount == 1
 
-    def finish_approval(self, approval_id: str, status: str, result: str, now_ms: int) -> bool:
+    def finish_approval(self, approval_id: str, status: str, result: str, now_ms: int,
+                        *, only_pending: bool = False) -> bool:
+        allowed = "('pending')" if only_pending else "('pending', 'approved')"
         cur = self.db.execute(
             "UPDATE approvals SET status = ?, result = ?, decided_ms = ? WHERE id = ? "
-            "AND status IN ('pending', 'approved')", (status, result, now_ms, approval_id))
+            f"AND status IN {allowed}", (status, result, now_ms, approval_id))
         return cur.rowcount == 1
 
     def expire_approvals(self, now_ms: int) -> int:

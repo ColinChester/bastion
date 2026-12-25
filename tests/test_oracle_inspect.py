@@ -407,3 +407,11 @@ def test_watch_fails_when_a_section_errors(run):
             [["cloud-guard"], {"stdout": {"data": {"items": []}}}]]
     code, out, _ = run("watch", resp)
     assert code == 1 and "audit query failed" in out
+
+
+def test_cloud_guard_all_resolved_prints_no_open_problems(run):
+    items = [{"lifecycle-detail": "RESOLVED", "risk-level": "HIGH",
+              "detector-rule-id": "rule-1"}]
+    code, out, _ = run("cloud-guard", [[["cloud-guard"], {"stdout": {"data": {"items": items}}}]])
+    assert code == 0
+    assert "cloud-guard no open problems" in out

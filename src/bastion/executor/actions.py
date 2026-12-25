@@ -246,10 +246,22 @@ class Actions:
                 os.unlink(real)
             if os.lstat(dest).st_ino != st.st_ino and sha256_file(dest) != digest:
                 # Not the file that was checked (the path was swapped mid-move): put it back.
-                with contextlib.suppress(OSError):
+                restored = False
+                try:
                     os.rename(dest, real)
+                    restored = True
+                except OSError:
+                    try:
+                        shutil.copy2(dest, real, follow_symlinks=False)
+                        os.unlink(dest)
+                        restored = True
+                    except OSError:
+                        pass
+                with contextlib.suppress(OSError):
                     slot.rmdir()
-                raise Failed("file changed while it was being moved; it was put back")
+                if restored:
+                    raise Failed("file changed while it was being moved; it was put back")
+                raise Failed("file changed while it was being moved; could not put it back")
             os.chmod(dest, 0)
         except OSError as exc:
             with contextlib.suppress(OSError):
