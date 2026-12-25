@@ -265,6 +265,9 @@ EXPECTED_READERS = [
     "/Applications/Firefox.app/Contents/MacOS/plugin-container.app/Contents/MacOS/"
     "plugin-container",
     "/Applications/Firefox.app/Contents/MacOS/gpu-helper.app/Contents/MacOS/Firefox GPU Helper",
+    "/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox",
+    "/Applications/Firefox Nightly.app/Contents/MacOS/plugin-container.app/Contents/MacOS/"
+    "plugin-container",
     f"{METADATA}/Support/mds", f"{METADATA}/Support/mds_stores",
     f"{METADATA}/Versions/A/Support/mdworker_shared",
     "/System/Library/CoreServices/backupd.bundle/Contents/Resources/backupd",
@@ -283,11 +286,21 @@ def test_expected_programs_reading_credentials_stay_quiet(reader):
     assert not fires(CREDENTIAL, fe("/Users/colin/.ssh/id_ed25519", "open", proc=reader))
 
 
-def test_every_excluded_name_has_a_benign_case():
+def test_every_excluded_program_has_a_benign_case():
     rule = yaml.safe_load(
         (RULES_DIR / "file_event/credential_file_read_by_unexpected_process.yml").read_text())
-    names = {n.lower() for n in rule["detection"]["filter_expected"]["Image|endswith"]}
-    assert names <= {"/" + p.rsplit("/", 1)[-1].lower() for p in EXPECTED_READERS}
+    for name, body in rule["detection"].items():
+        # OrbStack has its own test; filter_expected's folders are not programs
+        if not name.startswith("filter_") or name == "filter_orbstack_docker":
+            continue
+        for part in body if isinstance(body, list) else [body]:
+            for key, values in part.items():
+                if (name, key) == ("filter_expected", "Image|startswith"):
+                    continue
+                how = {"startswith": str.startswith, "endswith": str.endswith,
+                       "contains": str.__contains__}[key.split("|")[1]]
+                for v in values if isinstance(values, list) else [values]:
+                    assert any(how(p, v) for p in EXPECTED_READERS), (name, v)
 
 
 @pytest.mark.parametrize("installed", [p for p in EXPECTED_READERS
@@ -295,6 +308,12 @@ def test_every_excluded_name_has_a_benign_case():
                          ids=lambda p: p.rsplit("/", 1)[-1])
 def test_excluded_program_copied_elsewhere_still_fires(installed):
     """An exclusion is for one install location, not for a matching path anywhere (issue 52)."""
+    name = installed.rsplit("/", 1)[-1]
+    if name in ("Finder", "mds", "mds_stores", "mdworker_shared", "backupd", "firefox",
+                "plugin-container") or name.startswith("Google Chrome"):
+        # an app of any other name, and a package-manager folder, are not these programs
+        for proc in (f"/Applications/Other.app/Contents/MacOS/{name}", f"/usr/local/bin/{name}"):
+            assert fires(CREDENTIAL, fe("/Users/colin/.ssh/id_ed25519", "open", proc=proc)), proc
     for root in ("/private/tmp", "/Users/colin/Downloads"):
         for proc in (root + installed, f"{root}/{installed.rsplit('/', 1)[-1]}"):
             assert fires(CREDENTIAL, fe("/Users/colin/.ssh/id_ed25519", "open", proc=proc)), proc

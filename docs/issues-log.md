@@ -70,20 +70,21 @@ helpers and for our own security tools also covered programs outside those apps,
 unexpected program could read a credential file without a detection.
 
 **Cause.** #50 tied `filter_expected` to install locations, but `filter_helpers` and
-`filter_security_tools` still matched their text anywhere in the path (`Image|contains`). A
-check of the other rules found the same weakness in three exclusions: the temp-folder rule's
-for Homebrew, and the keychain rule's for the GitHub CLI and for Claude Code.
+`filter_security_tools` still matched their text anywhere in the path (`Image|contains`), and
+`filter_expected` accepted a browser's or macOS service's name in any of its folders. A check
+of the other rules found the same weakness in three exclusions: the temp-folder rule's for
+Homebrew, and the keychain rule's for the GitHub CLI and for Claude Code.
 
-**Fix.** Each of these exclusions is now anchored to where the program is installed:
-`/Applications/Google Chrome.app/`, `/Applications/Firefox.app/`, `/opt/osquery/`,
-`/opt/bastion/` and `/Applications/Santa.app/` for credentials, `/opt/homebrew/` and
-`/usr/local/` for Homebrew and gh, and the home folder for Claude Code. The programs' normal
-behaviour stays quiet, and every program the credential rule excludes has a benign test. Helpers
-of a browser installed somewhere else, or a gh outside those folders, will now alert; add the
-location to the filter.
+**Fix.** Each of these exclusions is now tied to where that program is installed: Chrome and
+Firefox to their own app bundles, macOS services to `/System/`, osquery and Bastion to their
+`/opt/` folders, Santa to its app, Homebrew to `/opt/homebrew/` and `/usr/local/Homebrew/`, gh
+to `/opt/homebrew/` and `/usr/local/`, and Claude Code to the home folder. The programs'
+normal behaviour stays quiet, and every program the credential rule excludes has a benign
+test. A browser or gh installed somewhere else will now alert; add its location to the filter.
+Commits `53cbbc8` and the one that follows it (names in `filter_expected`, from review).
 
 Test: `test_expected_programs_reading_credentials_stay_quiet`,
-`test_every_excluded_name_has_a_benign_case`,
+`test_every_excluded_program_has_a_benign_case`,
 `test_excluded_program_copied_elsewhere_still_fires`,
 `test_keychain_and_temp_exclusions_are_tied_to_install_locations`.
 
