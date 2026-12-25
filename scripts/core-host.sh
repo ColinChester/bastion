@@ -30,6 +30,22 @@ local_ts_name() {
     | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1 || true
 }
 
+# Going back to the Mac: starting its core while the server still runs one would make both
+# analyse, and pay for, every detection.
+refuse_while_server_runs() {
+  local console="$1" ts name host
+  host="${console#https://}"; host="${host%%/*}"; host="${host%%:*}"
+  [[ "$host" == *.ts.net ]] || return 0
+  ts="$(find_tailscale)"
+  name="$(local_ts_name "$ts")"
+  [[ -n "$name" && "$host" != "$name" ]] || return 0
+  if curl -fsS --max-time 5 "https://$host/healthz" >/dev/null 2>&1; then
+    die "Bastion still runs on $host, and two cores must not run together. Stop it first:
+  ssh ubuntu@$host 'cd /opt/bastion && docker compose stop'
+then re-run this script. To keep it on the server, set BASTION_CORE_HOST in deploy/.env."
+  fi
+}
+
 write_console_url() {
   local url="$1"
   printf '%s\n' "$url" | sudo tee "$CONSOLE_URL_FILE" >/dev/null

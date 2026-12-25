@@ -41,6 +41,7 @@ def _make_sandbox(
     gateway_env: list[str] | None = None,
     serve_status: dict | None = None,
     fail_stop: bool = False,
+    server_up: bool = True,
     console_url_file_content: str | None = None,
 ) -> tuple[Path, Path, Path, Path]:
     repo = tmp_path / "repo"
@@ -122,9 +123,11 @@ sys.exit(0)
     _write_exe(
         stub_bin / "curl",
         py_rec
-        + """args = sys.argv[1:]
+        + f"""args = sys.argv[1:]
 rec("curl", args)
-print('{"ok":true}')
+if not {server_up!r} and "https://{CORE_HOST}/healthz" in args:
+    sys.exit(22)
+print('{{"ok":true}}')
 """,
     )
 
@@ -510,6 +513,7 @@ def test_phase3_rollback_from_server_url(tmp_path):
         ],
         gateway_env=_gateway_env(),
         console_url_file_content=f"https://{CORE_HOST}\n",
+        server_up=False,
     )
     res = _run_script(repo, stub_bin, console_url_file, "setup-phase3.sh", "--no-update")
     assert res.returncode == 0, res.stderr + res.stdout
@@ -547,6 +551,21 @@ def test_phase3_rollback_from_server_url(tmp_path):
     )
     assert any("exec" in a and "bastion-core" in a for a in docker_calls)
     assert not any("down" in a or "--remove-orphans" in a for a in docker_calls)
+
+
+@pytest.mark.parametrize("script", ["setup-phase2.sh", "setup-phase3.sh"])
+def test_rollback_refuses_while_the_server_still_runs(tmp_path, script):
+    """Two cores must never run together."""
+    lines = [x for x in _phase2_env(["BASTION_CORE_HOST="]) if "CONSOLE_URL" not in x]
+    repo, stub_bin, log_path, console_url_file = _make_sandbox(
+        tmp_path,
+        env_lines=[*lines, f"BASTION_CONSOLE_URL=https://{CORE_HOST}"],
+        gateway_env=_gateway_env(),
+    )
+    res = _run_script(repo, stub_bin, console_url_file, script, "--no-update")
+    assert res.returncode != 0
+    assert "two cores must not run together" in res.stderr
+    assert not any(c["tool"] in ("docker", "sudo") for c in _calls(log_path))
 
 
 def test_phase3_rollback_clears_leftover_serve_entries_even_after_env_restore(tmp_path):

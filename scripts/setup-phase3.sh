@@ -58,6 +58,8 @@ CORE_HOST="$(get_env "$ENVF" BASTION_CORE_HOST)"
 if [[ -n "$CORE_HOST" ]]; then
   validate_core_host "$CORE_HOST"
   COMPOSE=(docker compose -f "$REPO/deploy/docker-compose.mac.yml")
+else
+  refuse_while_server_runs "$(get_env "$ENVF" BASTION_CONSOLE_URL)"
 fi
 docker info >/dev/null 2>&1 || die "Docker isn't running. Open OrbStack, then re-run this script."
 sudo -v

@@ -137,7 +137,8 @@ Then run `./scripts/setup-phase2.sh` or `./scripts/setup-phase3.sh`:
 - Sync `BASTION_EDGE_TOKEN`, `BASTION_GATEWAY_TOKEN`, `BASTION_PRESENCE_TOKEN` and
   `BASTION_NTFY_TOPIC` to `/opt/bastion/.env` on the server with `./scripts/deploy-aws.sh env`.
 
-To roll back to all-on-the-Mac, clear `BASTION_CORE_HOST` in `deploy/.env` and re-run
+To roll back to all-on-the-Mac, stop the containers on the server (the script refuses while its
+console still answers), clear `BASTION_CORE_HOST` in `deploy/.env` and re-run
 `./scripts/setup-phase3.sh`. It recognises that the stored console address belonged to the server,
 restores this Mac's address with port 8444 (and ntfy on 8443), points the heartbeat back to
 `http://127.0.0.1:8787`, removes `/opt/bastion/console-url` and Bastion's three server-mode Serve

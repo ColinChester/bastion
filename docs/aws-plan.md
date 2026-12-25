@@ -121,7 +121,7 @@ Each is a pull request with tests.
       memory limits; logs capped at 3 files of 10 MB; no API key in the web container.
 - [x] **Mac containers** (`deploy/docker-compose.mac.yml`)**:** runs only the gateway and Phoenix,
       with the gateway published on `127.0.0.1:8788`.
-- [ ] **Setup scripts:** a `BASTION_CORE_HOST` setting. When it names the server,
+- [x] **Setup scripts:** a `BASTION_CORE_HOST` setting. When it names the server,
       `setup-phase2.sh`, `setup-phase3.sh` and `bastion console` use the server's address and
       update only the Mac's parts.
 - [x] **`deploy/aws/bastion.yaml`:** a CloudFormation template for everything in step 3, and

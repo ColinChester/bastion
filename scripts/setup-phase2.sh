@@ -45,6 +45,8 @@ CORE_HOST="$(get_env BASTION_CORE_HOST)"
 if [[ -n "$CORE_HOST" ]]; then
   validate_core_host "$CORE_HOST"
   COMPOSE=(docker compose -f "$REPO/deploy/docker-compose.mac.yml")
+else
+  refuse_while_server_runs "$(get_env BASTION_CONSOLE_URL)"
 fi
 sudo -v
 
