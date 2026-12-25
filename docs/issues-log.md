@@ -78,8 +78,10 @@ synthetic cases and the playbook test were written by hand with a `process`, so 
 **Fix.** `brief` sends the actor of a file event as `process`. The target is still the program
 and never the file it touched, and the policy and the executor's checks are unchanged. File
 events from FSEvents, which don't record a program, still have no `process` and no target.
-The tests now build file detections through the real pipeline, and each synthetic file case is
-compared with what the edge API sends for the same event.
+The tests now build file detections through the real pipeline, and the program and file in each
+synthetic file case are compared with what the edge API sends for the same event. (The cases
+also give the program's signature, which file events don't carry; that isn't compared.)
+Commit `07eb774`.
 
 Test: `test_file_detection_names_the_program_that_touched_the_file`,
 `test_credential_theft_contains_the_program_that_read_the_file`,
