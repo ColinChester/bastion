@@ -8,13 +8,14 @@ import os
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from conftest import exec_cols, norm, oq
 
 from bastion import cli, daemon
 from bastion.collectors import RawRecord
 from bastion.collectors.tail import FileTailer
-from bastion.config import ConfigPermissionError
+from bastion.config import CONSOLE_PORT, ConfigPermissionError
 from bastion.daemon import HEARTBEAT_KEY, Pipeline
 from bastion.detect.sigma import load_rules
 from bastion.doctor import _ingest_checks
@@ -56,6 +57,12 @@ class _ConsoleRunner:
         return self.tailscale.get(cmd[0], Result(127, "", f"{cmd[0]}: not found"))
 
 
+@pytest.fixture(autouse=True)
+def _console_up(monkeypatch):
+    """No test asks a real address."""
+    monkeypatch.setattr(cli, "_console_answers", lambda url: True)
+
+
 TS_JSON = json.dumps({"Self": {"DNSName": "mac.tail1234.ts.net."}})
 
 
@@ -79,7 +86,7 @@ def test_console_works_without_sudo_through_tailscale(monkeypatch, capsys):
     })
     monkeypatch.setattr(cli, "_runner", lambda: runner)
     assert cli.main(["console"]) == 0
-    assert capsys.readouterr().out == "https://mac.tail1234.ts.net\n"
+    assert capsys.readouterr().out == "https://mac.tail1234.ts.net:8444\n"
 
 
 @pytest.mark.parametrize("answer", [Result(1, "", "Tailscale is stopped"), Result(0, "{}", ""),
@@ -102,6 +109,39 @@ def test_console_open_opens_the_address(monkeypatch, cfg):
     assert runner.calls == [["open", "https://mac.tail1234.ts.net"]]
     monkeypatch.setattr(cli, "_runner", lambda: _ConsoleRunner(open_ok=False))
     assert cli.main(["console", "--open"]) == 1
+
+
+ANSWERS = cli._console_answers
+
+
+@pytest.mark.parametrize("reply,words", [
+    (httpx.Response(200, json={"ok": True}), None),
+    (httpx.Response(200, text="<!doctype html>"), "Another program answers"),
+    (httpx.Response(200, json=[1]), "Another program answers"),
+    (httpx.Response(502, text=""), "Another program answers"),
+    (httpx.ConnectError("refused"), "Nothing answers"),
+])
+def test_console_says_when_something_else_answers(monkeypatch, capsys, cfg, reply, words):
+    def get(url, timeout):
+        assert url == "https://mac.tail1234.ts.net:8444/healthz"
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    cfg.executor.origin = "https://mac.tail1234.ts.net:8444"
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(cli, "_console_answers", ANSWERS)
+    monkeypatch.setattr(cli, "load_config", lambda path=None: cfg)
+    monkeypatch.setattr(cli, "_runner", _ConsoleRunner)
+    assert cli.main(["console"]) == 0
+    err = capsys.readouterr().err
+    assert ("answers at this address" in err) == bool(words) and (words or "") in err
+
+
+def test_setup_scripts_and_cli_use_the_same_console_port():
+    for name in ("setup-phase2.sh", "setup-phase3.sh"):
+        text = (Path(__file__).parent.parent / "scripts" / name).read_text()
+        assert f"\nCONSOLE_PORT={CONSOLE_PORT} " in text and "--https=443" not in text
 
 
 def test_store_commands_need_root(monkeypatch, cfg):

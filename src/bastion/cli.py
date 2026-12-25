@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from bastion import __version__
-from bastion.config import Config, ConfigPermissionError, load_config
+from bastion.config import CONSOLE_PORT, Config, ConfigPermissionError, load_config
 
 # Commands that read bastiond's root-only data folder or config.
 NEEDS_ROOT = {"status", "doctor", "report", "test-push", "detections", "enable-edge-api",
@@ -384,6 +384,19 @@ def _runner():
     return Runner()
 
 
+def _console_answers(url: str) -> bool | None:
+    """Whether Bastion's console answers at `url`; None if nothing does."""
+    import httpx
+
+    try:
+        resp = httpx.get(f"{url}/healthz", timeout=5)
+        return resp.status_code == 200 and resp.json() == {"ok": True}
+    except httpx.HTTPError:
+        return None
+    except ValueError:   # a web page, not the console's JSON
+        return False
+
+
 def console_url(cfg, runner) -> tuple[str, str]:
     """The console's address and where it came from. config.toml's executor.origin (set by
     setup-phase3.sh) wins; without sudo that file is unreadable, so ask Tailscale for this
@@ -399,7 +412,7 @@ def console_url(cfg, runner) -> tuple[str, str]:
         except (ValueError, AttributeError):
             continue
         if name:
-            return f"https://{name}", "Tailscale"
+            return f"https://{name}:{CONSOLE_PORT}", "Tailscale"
     return LOCAL_CONSOLE, "local only"
 
 
@@ -412,6 +425,11 @@ def cmd_console(args, cfg) -> int:
               file=sys.stderr)
     print(f"  approvals: {url}/approvals\n  enroll a passkey: {url}/enroll\n"
           "  Phoenix traces (this Mac only): http://localhost:6006", file=sys.stderr)
+    answers = _console_answers(url)
+    if not answers:
+        what = "Nothing answers" if answers is None else "Another program answers"
+        print(f"{what} at this address. On this Mac the console is also at {LOCAL_CONSOLE}; "
+              "./scripts/setup-phase3.sh sets the address up again.", file=sys.stderr)
     if args.open:
         res = runner.run(["open", url], timeout=10)
         if not res.ok:

@@ -64,7 +64,7 @@ The core reads detections and acknowledges them, the gateway sends signed comman
 | --- | --- | --- | --- |
 | bastiond (with executor) | Mac, root LaunchDaemon | 127.0.0.1:8765 | Telemetry DB, executor DB, quarantine vault, signing public key |
 | core | Container | — | Model API key, incident DB |
-| web | Container | 127.0.0.1:8787 → tailnet :443 | Read access to the incident DB |
+| web | Container | 127.0.0.1:8787 → tailnet :8444 | Read access to the incident DB |
 | gateway | Container | compose network only, :8788 | Command-signing private key, Cedar policy |
 | ntfy | Container | 127.0.0.1:8090 → tailnet :8443 | Push topic cache |
 | phoenix | Container | 127.0.0.1:6006 | Traces |
@@ -333,7 +333,7 @@ Unknown routes or parameters are refused; POST bodies are capped at 64 KB.
 
 **Gateway API** (gateway container, `gateway:8788` on the compose network only, bearer token): `GET /healthz`, `POST /propose`, `POST /follow-up`. Request models forbid extra fields.
 
-**Console** (web container, `127.0.0.1:8787`, served to the tailnet at `https://<mac>.<tailnet>.ts.net`):
+**Console** (web container, `127.0.0.1:8787`, served to the tailnet at `https://<mac>.<tailnet>.ts.net:8444`):
 
 | Route | Purpose |
 | --- | --- |

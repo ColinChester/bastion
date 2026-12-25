@@ -98,7 +98,7 @@ first altered or missing entry; `sudo bastion doctor` runs the same check.
 
 ```bash
 ./scripts/setup-phase3.sh
-sudo bastion passkey enroll      # then open https://<mac>.<tailnet>.ts.net/enroll
+sudo bastion passkey enroll      # then open https://<mac>.<tailnet>.ts.net:8444/enroll
 ```
 
 The script creates the signing key (it stays in `deploy/.env.gateway`, never printed),
