@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 58 | 2026-12-25 | Collection, Push | The log line after an oversized one could be dropped; live push always said "shadow mode, nothing was blocked" | fixed |
 | 57 | 2026-12-25 | Detection, Agents | Working folder and unsigned programs' history missing for the analyst, lines lost from an emptied log, `bash -c "…" -` read as a stdin script, four rules' exclusions matched a name or part of a path | fixed |
 | 56 | 2026-12-25 | Actions, Install | Quarantine swap message, deny/approve race, five Cedar protected paths missing, setup mode message, Tailscale fallback, `.dockerignore`, edge token file mode and script cleanup | fixed |
 | 55 | 2026-12-25 | Core | Lost pushes on ntfy outage, re-asked denied deletes, hidden state DB errors, short gateway token fallback, follow-up limit, bad edge JSON, digest label and tool text | fixed |
@@ -68,6 +69,20 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 58. Line lost after an oversized one, and a stale push text
+
+**Symptom.** When a log line longer than the 8 MB read cap ended inside a full read with no
+other newline in it, the next line was dropped too. Separately, the daemon's `high_live` push
+always said "shadow mode, nothing was blocked", even with autonomy on.
+
+**Cause.** `FileTailer` judged "too long" by the size of the whole read, including the end of
+the oversized line it had just skipped. The push text dates from Phase 1; the daemon doesn't
+know what the executor did.
+
+**Fix.** Judge only the unfinished line. Removed the claim from the push.
+
+Test: `test_line_after_an_oversized_one_is_kept`.
 
 ## 57. Detection fixes from code audit
 
@@ -935,7 +950,7 @@ like what credential stealers do.
 **Fix.** A narrow filter: the parent process is `gh` **and** the service name starts
 with `gh:`. Any other program reading keychain secrets still alerts.
 
-Commit `1c150ab`. Test: `test_gh_cli_keychain_read_is_filtered`.
+Commit `1c150ab`. Test: `test_gh_token_read_needs_gh_as_the_parent`.
 
 ## 19. Listener baseline ballooned to 1,239 entries
 

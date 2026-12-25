@@ -1,5 +1,6 @@
 import os
 
+from bastion.collectors import tail
 from bastion.collectors.tail import FileTailer
 from bastion.store import Store
 
@@ -60,6 +61,20 @@ def test_tail_reads_every_line_after_the_log_is_emptied_in_place(tmp_path, store
         fh.write("first line\nsecond line\n")
     assert t.read_available() == ["first line", "second line"]
     assert t.read_available() == []
+
+
+def test_line_after_an_oversized_one_is_kept(tmp_path, store, monkeypatch):
+    """The oversized line ends inside a full read that has no other newline (issue 58)."""
+    monkeypatch.setattr(tail, "_MAX_READ", 10)
+    f = tmp_path / "log"
+    f.write_text("")
+    t = FileTailer(str(f), "x", store)
+    t.read_available()
+    f.write_text("a" * 15 + "\nnext one\nlast\n")   # the 2nd read is "aaaaa\nnext"
+    got = []
+    for _ in range(6):
+        got += t.read_available()
+    assert got == ["next one", "last"]
 
 
 def test_tail_missing_file(tmp_path, store):

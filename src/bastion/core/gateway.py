@@ -36,7 +36,6 @@ from bastion.core.playbook import CONTAIN_ACTIONS, FOLLOW_UP, derive_args
 log = logging.getLogger(__name__)
 
 COMMAND_TTL_MS = 120_000
-TIER2 = tuple(FOLLOW_UP.values())
 
 
 class Proposal(BaseModel):

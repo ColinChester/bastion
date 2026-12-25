@@ -7,6 +7,7 @@ import time
 import urllib.error
 import urllib.request
 
+import httpx
 import pytest
 from conftest import exec_cols, file_event, oq
 
@@ -157,7 +158,7 @@ def test_core_edge_client_over_real_http(cfg, seeded):
     url = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         client = EdgeClient(url, TOKEN)
-        assert client.healthy()
+        assert httpx.get(f"{url}/v1/health").status_code == 200
         det = client.query("pending", limit=5)[0]
         tree = client.query("process-tree", pid=300, at_ms=(T0 + 2) * 1000)
         assert tree["lineage_child_first"][0]["process"]["path"] == "/usr/sbin/spctl"

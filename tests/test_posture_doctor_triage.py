@@ -48,7 +48,7 @@ GOOD_MAC = {
 
 
 def test_posture_good_mac(tmp_path):
-    p = Posture(FakeRunner(GOOD_MAC), home=tmp_path, user="colin")
+    p = Posture(FakeRunner(GOOD_MAC), home=tmp_path)
     checks = {c.id: c for c in p.all_checks()}
     for cid in ("filevault", "sip", "gatekeeper", "firewall", "updates", "sharing",
                 "listeners", "secrets", "ssh"):

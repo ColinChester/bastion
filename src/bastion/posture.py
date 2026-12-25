@@ -37,13 +37,11 @@ class Check:
 
 
 class Posture:
-    def __init__(self, runner: Runner | None = None, home: Path | None = None,
-                 user: str | None = None):
+    def __init__(self, runner: Runner | None = None, home: Path | None = None):
         self.r = runner or Runner()
         if home is None:
-            user, home = target_user_home()
+            _, home = target_user_home()
         self.home = home
-        self.user = user or home.name
 
     # ---- system controls ----------------------------------------------------------
     def macos_version(self) -> Check:

@@ -42,8 +42,8 @@ _BUILTIN: list[tuple[str, str]] = [
         # (--token abc), so ordinary words like `gh auth git-credential get` stay readable.
         r"(?i)(?:[A-Za-z0-9_\-]*" + _SECRET_WORDS + r"[A-Za-z0-9_\-]*[\"']?\s*(?:=|:)"
         r"|(?<![A-Za-z0-9_])-{1,2}[A-Za-z0-9_\-]*" + _SECRET_WORDS + r"[A-Za-z0-9_\-]*\s)"
-        # Skip an auth scheme word ("Authorization: Bearer x"): the bearer pattern below
-        # must still see the token after it.
+        # Don't take an auth scheme word for the value ("Authorization: Bearer x"): the
+        # bearer pattern above handles the token after it.
         r"\s*[\"']?(?!(?i:bearer|basic|token)\s)(?P<secret>[^\s\"'&,;]{6,})",
     ),
     (

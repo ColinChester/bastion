@@ -154,10 +154,6 @@ class Config:
     def vault_dir(self) -> Path:
         return self.data_dir / "quarantine"
 
-    @property
-    def reports_dir(self) -> Path:
-        return self.data_dir / "reports"
-
     def resolved_rules_dir(self) -> Path:
         if self.rules_dir:
             return self.rules_dir

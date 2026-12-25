@@ -28,8 +28,6 @@ from bastion.core.models import ModelClient, ModelError
 from bastion.core.schemas import Incident, Verdict
 from bastion.core.settings import Settings
 
-DEFAULT_LABELS = Path("tests/labeled_events/phase1-labels.yml")
-
 
 @dataclass
 class Label:

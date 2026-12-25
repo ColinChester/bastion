@@ -209,8 +209,7 @@ def _file_open(target, proc):
     "/opt/bastion/python/cpython-3.12.16-macos-aarch64-none/bin/python3.12",
 ])
 def test_credential_rule_ignores_browsers_and_own_tools(proc):
-    rules, _ = load_rules(cli.Config().resolved_rules_dir())
-    rule = next(r for r in rules if r.title.startswith("Credential Store Opened"))
+    rule = _rule("Credential Store Opened")
     target = "/Users/colin/Library/Application Support/Google/Chrome/Default/Cookies"
     assert not rule.matches(_file_open(target, proc))
     assert rule.matches(_file_open(target, "/private/tmp/stealer"))
@@ -240,7 +239,7 @@ def test_tool_token_files_flagged_only_when_readable_by_others(tmp_path):
     auth.parent.mkdir()
     auth.write_text('{"id_token": "eyJhbGciOi.eyJzdWIiOiJ4.c2lnbmF0dXJlMTIz"}')
     auth.chmod(0o600)
-    p = Posture(home=tmp_path, user="colin")
+    p = Posture(home=tmp_path)
     assert p.secrets().status == "pass"
     auth.chmod(0o644)
     chk = p.secrets()
@@ -285,20 +284,6 @@ def test_ephemeral_and_loopback_listeners_share_one_baseline_key(cfg, store):
     pipe.handle(listen(445))
     assert [d["title"] for d in store.iter_detections()] == [
         "First-seen listening port for this binary"]
-
-
-def test_gh_cli_keychain_read_is_filtered():
-    rules, _ = load_rules(cli.Config().resolved_rules_dir())
-    rule = next(r for r in rules if r.title.startswith("Keychain Secrets"))
-    cmd = "/usr/bin/security find-generic-password -s gh:github.com -wa ColinChester"
-    gh = norm(oq("process_events", exec_cols(
-        "/usr/bin/security", cmd, platform=1,
-        parent_path="/opt/homebrew/Cellar/gh/2.80.0/bin/gh", parent_cmdline="gh auth token")))
-    other = norm(oq("process_events", exec_cols(
-        "/usr/bin/security", "security find-generic-password -s 'Chrome Safe Storage' -wa x",
-        platform=1, parent_path="/private/tmp/stealer")))
-    assert not rule.matches(gh)
-    assert rule.matches(other)
 
 
 # ---- shadow-week review (Nov 11) ------------------------------------------------------

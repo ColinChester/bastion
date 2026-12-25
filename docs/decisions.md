@@ -97,8 +97,10 @@ every target with its own hard-coded rules. Either can refuse; neither trusts th
 signed challenge covers a hash of the action and target, so the console (or anything in
 a container) can't turn an approval into a different action.
 
-**Undo needs the passkey; deny doesn't.** Undo releases something that was contained, so
-it is as sensitive as approving. Deny only ever leaves things as they are.
+**Undo and deny need the passkey.** Undo releases something that was contained, so it is
+as sensitive as approving. A denied request never runs, so without a passkey any local
+process that can reach the console could cancel a containment that is waiting for approval
+(issue 50). `sudo bastion deny` on the Mac needs none.
 
 **Going live is a root command, not a setting.** `sudo bastion autonomy on` writes to the
 executor's own database. Nothing reachable over HTTP can flip it.

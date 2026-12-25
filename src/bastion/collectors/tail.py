@@ -38,7 +38,6 @@ class FileTailer:
         self.store = store
         self.poll = poll_seconds
         self.start_at_end_if_new = start_at_end_if_new
-        self._buf = b""
         self._skipping = False
 
     def read_available(self) -> list[str]:
@@ -56,7 +55,6 @@ class FileTailer:
         if inode != st.st_ino or st.st_size < offset:
             log.info("%s rotated or truncated; restarting at 0", self.path)
             offset = 0
-            self._buf = b""
             self._skipping = False
         if st.st_size == offset:
             if (inode, saved) != (st.st_ino, offset):
@@ -67,7 +65,7 @@ class FileTailer:
             fh.seek(offset)
             chunk = fh.read(_MAX_READ)  # cap per poll; the rest comes next poll
             new_offset = fh.tell()
-        data = self._buf + chunk
+        data = chunk
         if self._skipping:
             # Still inside an oversized line: drop everything up to its newline.
             nl = data.find(b"\n")
@@ -77,17 +75,15 @@ class FileTailer:
             self._skipping = False
             data = data[nl + 1:]
         lines = data.split(b"\n")
-        self._buf = lines.pop()  # incomplete trailing line (or b"")
-        if not lines and len(chunk) >= _MAX_READ:
+        partial = lines.pop()  # incomplete trailing line (or b"")
+        if len(partial) >= _MAX_READ:
             # A single line bigger than the read cap would stall the tailer forever.
             log.warning("%s: skipping a line longer than %d bytes", self.path, _MAX_READ)
             self.store.set_checkpoint(self.name, st.st_ino, new_offset)
-            self._buf = b""
             self._skipping = True
             return []
-        # Persist offset excluding the buffered partial line so a crash re-reads it.
-        self.store.set_checkpoint(self.name, st.st_ino, new_offset - len(self._buf))
-        self._buf = b""
+        # Persist the offset before the partial line, so the next read gets all of it.
+        self.store.set_checkpoint(self.name, st.st_ino, new_offset - len(partial))
         return [ln.decode("utf-8", errors="replace") for ln in lines if ln.strip()]
 
     async def lines(self) -> AsyncIterator[str]:

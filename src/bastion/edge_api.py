@@ -1,22 +1,22 @@
-"""Edge API: the only door between the orchestrator and this Mac (Phase 2).
+"""Edge API: the only door between the containers and this Mac.
 
-bastiond serves a small HTTP API on localhost so the orchestrator, which runs in a
-container, can pull detections and ask fixed, read-only questions about the telemetry.
-It is the Phase 2 form of the plan's domain gateways:
+bastiond serves a small HTTP API on localhost so the containers can pull detections and
+ask fixed, read-only questions about the telemetry. It is the Phase 2 form of the plan's
+domain gateways:
 
-- Every endpoint is a typed query with bounded output. There is no free-form SQL, no
-  shell, and nothing that changes the system. The single write is "mark this detection
-  as triaged".
+- Every telemetry endpoint is a typed query with bounded output. There is no free-form
+  SQL and no shell. The single telemetry write is "mark this detection as triaged".
 - Everything returned was already redacted before it was stored.
-- A bearer token (root-only in config.toml) is required on every request, and the server
-  binds to 127.0.0.1 unless configured otherwise.
+- A bearer token (root-only in config.toml) is required on every request except
+  `/v1/health`, and the server binds to 127.0.0.1 unless configured otherwise.
 
 `EdgeQueries` holds the logic so it can be tested without HTTP.
 
-Phase 3 adds `/v1/exec/*`, the door to the executor. The bearer token only gets a
-request to that door. Each operation needs its own proof: a command needs the gateway's
-Ed25519 signature, an approval or undo needs a passkey assertion, and registering a
-passkey needs a one-time code from the root CLI. See `bastion.executor`.
+Phase 3 adds `/v1/exec/*`, the door to the executor, which can change the system. The
+bearer token only gets a request to that door. Each change needs its own proof: a command
+needs the gateway's Ed25519 signature, an approval, denial or undo needs a passkey
+assertion, and registering a passkey needs a one-time code from the root CLI. See
+`bastion.executor`.
 """
 
 from __future__ import annotations
@@ -408,7 +408,6 @@ def start_edge_api(cfg: Config) -> ThreadingHTTPServer | None:
                      executor.shadow_day())
     server = ThreadingHTTPServer((api.bind, api.port),
                                  _handler(cfg.db_path, api.token, executor))
-    server.executor = executor
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, name="edge-api", daemon=True).start()
     log.info("edge API listening on %s:%d", api.bind, server.server_address[1])

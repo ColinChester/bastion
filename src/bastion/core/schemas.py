@@ -23,7 +23,6 @@ ACTIONS: dict[str, tuple[str, ...]] = {
     "anchor": ("disable_launch_item",),
     "tide": (),   # network blocking arrives with a later phase
 }
-ALL_ACTIONS = tuple(a for acts in ACTIONS.values() for a in acts)
 
 
 # Why something is benign. Only the first three explain behavior by WHAT the software is;

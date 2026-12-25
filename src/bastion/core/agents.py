@@ -2,9 +2,10 @@
 
 An agent is a loop: the model may call its read-only tools a bounded number of times,
 then must return an `AgentFinding` through the `submit_finding` tool. Limits (tool
-rounds, spend per incident) are enforced here in code. Failures become results: a tool
-error is handed back to the model as text, and an agent that cannot finish returns an
-inconclusive finding instead of raising.
+rounds, spend per incident, day and month) are enforced in code. A tool error is handed
+back to the model as text, and an agent that runs out of budget or tool rounds returns an
+inconclusive finding. A model provider error (`ModelError`) is raised, so the worker can
+retry.
 """
 
 from __future__ import annotations

@@ -11,7 +11,6 @@ final guardrails in `enforce_policy` are applied in code.
 
 from __future__ import annotations
 
-import contextvars
 import logging
 import posixpath
 import re
@@ -47,10 +46,6 @@ from bastion.core.schemas import (
 from bastion.core.settings import Settings
 
 log = logging.getLogger(__name__)
-
-# One incident, one context: the id travels with the execution context, so log lines and
-# spend from parallel work can never be attributed to another incident.
-INCIDENT_ID: contextvars.ContextVar[str] = contextvars.ContextVar("incident_id", default="-")
 
 AUTO_CLOSE_CONFIDENCE = 0.75
 REVIEW_ALWAYS = ("high", "critical")
@@ -336,23 +331,19 @@ def triage(detection: dict, *, settings: Settings, model: ModelClient, edge: Edg
     Raises ModelError if the model provider is unreachable (the caller retries later).
     """
     incident_id = uuid.uuid4().hex[:12]
-    token = INCIDENT_ID.set(incident_id)
     budget = Budget(settings, store, incident_id)
-    try:
-        graph = build_graph(settings=settings, model=model, edge=edge, budget=budget)
-        state = graph.invoke({"detection": detection},
-                             config={"run_name": "bastion-incident",
-                                     "metadata": {"incident_id": incident_id,
-                                                  "rule_id": detection.get("rule_id")}})
-        finding = state.get("finding") or failed_finding("no finding produced")
-        decision = state.get("decision") or fallback_decision(finding, detection)
-        return Incident(
-            id=incident_id, detection_id=int(detection["detection_id"]),
-            created_ms=int(time.time() * 1000), rule_id=detection.get("rule_id", ""),
-            title=detection.get("title", ""), rule_severity=detection.get("severity", ""),
-            domain=state.get("domain", "sentry"), detection=detection, finding=finding,
-            decision=decision, tool_calls=state.get("tool_calls", []),
-            cost_usd=round(budget.spent, 6), models=budget.models,
-            errors=state.get("errors", []))
-    finally:
-        INCIDENT_ID.reset(token)
+    graph = build_graph(settings=settings, model=model, edge=edge, budget=budget)
+    state = graph.invoke({"detection": detection},
+                         config={"run_name": "bastion-incident",
+                                 "metadata": {"incident_id": incident_id,
+                                              "rule_id": detection.get("rule_id")}})
+    finding = state.get("finding") or failed_finding("no finding produced")
+    decision = state.get("decision") or fallback_decision(finding, detection)
+    return Incident(
+        id=incident_id, detection_id=int(detection["detection_id"]),
+        created_ms=int(time.time() * 1000), rule_id=detection.get("rule_id", ""),
+        title=detection.get("title", ""), rule_severity=detection.get("severity", ""),
+        domain=state.get("domain", "sentry"), detection=detection, finding=finding,
+        decision=decision, tool_calls=state.get("tool_calls", []),
+        cost_usd=round(budget.spent, 6), models=budget.models,
+        errors=state.get("errors", []))

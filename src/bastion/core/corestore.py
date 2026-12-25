@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS spend (
     usd          REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS spend_time ON spend(ts_ms);
-CREATE INDEX IF NOT EXISTS spend_incident ON spend(incident_id);
 CREATE TABLE IF NOT EXISTS triage_failures (
     detection_id INTEGER PRIMARY KEY,
     tries        INTEGER NOT NULL,   -- failures that were this detection's own
@@ -163,11 +162,6 @@ class CoreStore:
     def spend_since(self, since_ms: int) -> float:
         return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend WHERE ts_ms >= ?",
                                (since_ms,)).fetchone()[0]
-
-    def spend_incident(self, incident_id: str) -> float:
-        return self.db.execute(
-            "SELECT COALESCE(SUM(usd), 0) FROM spend WHERE incident_id = ?",
-            (incident_id,)).fetchone()[0]
 
     def _local_start(self, now_ms: int | None, month: bool) -> int:
         now = datetime.fromtimestamp((now_ms or time.time() * 1000) / 1000, self.tz)

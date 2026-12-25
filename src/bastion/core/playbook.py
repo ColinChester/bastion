@@ -11,8 +11,6 @@ CONTAIN_ACTIONS = ("suspend_process", "quarantine_file", "disable_launch_item")
 # After an automatic containment, the permanent step that is offered for approval.
 FOLLOW_UP = {"quarantine_file": "delete_quarantined",
              "disable_launch_item": "delete_disabled_item"}
-OWNER = {"suspend_process": "sentry", "quarantine_file": "sentry",
-         "disable_launch_item": "anchor"}
 
 
 def derive_args(action: str, detection: dict) -> dict | None:
