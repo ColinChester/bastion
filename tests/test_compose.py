@@ -126,6 +126,12 @@ def test_ntfy_image_matches_base():
     assert aws["services"]["ntfy"]["image"] == base["services"]["ntfy"]["image"]
 
 
+def test_phoenix_loads_nothing_from_outside():
+    env = _load(BASE_FILE)["services"]["phoenix"]["environment"]
+    assert env["PHOENIX_TELEMETRY_ENABLED"] == "false"
+    assert env["PHOENIX_ALLOW_EXTERNAL_RESOURCES"] == "false"
+
+
 def test_mac_services_and_ports():
     mac = _load(MAC_FILE, allow_compose_tags=True)
     assert mac["name"] == "bastion"
