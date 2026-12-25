@@ -106,40 +106,42 @@ def test_one_event_two_detections_one_action(world):
     world["executor"].set_mode("on")
     world["run"]()
     assert world["system"].signals == [(4000, signal.SIGSTOP)]
-    assert len(world["executor"].list_actions()) == 2
+    assert len(world["executor"].list_actions()) == 1
     assert len(world["executor"].list_approvals()) == 1
 
 
 def test_shadow_mode_logs_what_it_would_do(world):
     inc = world["run"]()
     assert [(r.action, r.status, r.policy) for r in inc.responses] == [
-        ("suspend_process", "shadow", "auto"), ("quarantine_file", "shadow", "auto")]
+        ("suspend_process", "shadow", "auto"),
+        ("quarantine_file", "pending_approval", "approval")]
     assert world["system"].signals == [] and world["evil"].exists()
-    assert "would have" in world["pushes"][0].content.decode()
+    body = world["pushes"][0].content.decode()
+    assert "would have paused the program" in body and "asking to move the file" in body
     assert "sentry-auto-contain" in inc.responses[0].policy_ids
 
 
-def test_autonomy_on_contains_and_asks_before_deleting(world):
+def test_autonomy_on_pauses_the_program_and_asks_before_moving_its_file(world):
     world["executor"].set_mode("on")
-    inc = world["run"]()
-    assert [r.status for r in inc.responses] == ["executed", "executed"]
+    inc = world["run"]("malicious", 1.0)          # no confidence is high enough to skip asking
+    assert [r.status for r in inc.responses] == ["executed", "pending_approval"]
     assert world["system"].signals == [(4000, signal.SIGSTOP)]
-    assert not world["evil"].exists()
+    assert world["evil"].exists()
     # the model's own "target" text (pid 1, /etc/hosts) was never used
-    acts = {a["action"]: a for a in world["executor"].list_actions()}
-    assert acts["suspend_process"]["args"] == {"pid": 4000, "path": str(world["evil"])}
-    assert acts["quarantine_file"]["args"] == {"path": str(world["evil"])}
-    # permanent deletion is offered once, on the incident that moved the file (not the dup)
-    pending = world["executor"].list_approvals()
-    assert [p["command"]["action"] for p in pending] == ["delete_quarantined"]
-    first = world["core"].get_incident(world["core"].list_incidents()[-1]["id"])
-    assert first.responses[1].follow_up_approval_id == pending[0]["id"]
-    assert inc.responses[1].follow_up_approval_id is None
+    [paused] = world["executor"].list_actions()
+    assert paused["args"] == {"pid": 4000, "path": str(world["evil"])}
+    [asked] = world["executor"].list_approvals()
+    assert asked["command"]["action"] == "quarantine_file"
+    assert asked["command"]["args"] == {"path": str(world["evil"])}
+    # the push says both what was done and what is waiting
     body = world["pushes"][0].content.decode()
-    assert "Contained" in body and "/" not in body.replace("and/or", "")
+    assert "Contained: Bastion paused the program" in body and "/" not in body
+    assert "asking to move the file to quarantine: approve or deny" in body
     assert world["pushes"][0].headers["Click"].endswith("/approvals")
-    # and it can be put back
-    assert world["executor"].undo_local(acts["quarantine_file"]["id"])["status"] == "undone"
+    # approved, it moves; and it can be put back
+    done = world["executor"].approve_local(asked["id"])
+    assert done["status"] == "executed" and not world["evil"].exists()
+    assert world["executor"].undo_local(done["action_id"])["status"] == "undone"
     assert world["evil"].exists()
 
 
@@ -199,11 +201,12 @@ def test_timeout_is_unknown_then_settles_on_what_really_happened(world, monkeypa
     assert "didn't confirm" in body and "Nothing was" not in body and "/" not in body
     world["pushes"].clear()
     inc = settle(world)
-    assert [r.status for r in inc.responses] == ["executed", "executed"]
-    recorded = {a["action"]: a["id"] for a in world["executor"].list_actions()}
-    assert {r.action: r.action_id for r in inc.responses} == recorded
+    assert [r.status for r in inc.responses] == ["executed", "pending_approval"]
+    assert inc.responses[0].action_id == world["executor"].list_actions()[0]["id"]
+    assert inc.responses[1].approval_id == world["executor"].list_approvals()[0]["id"]
     assert len(world["pushes"]) == 1
-    assert "Contained: Bastion paused" in world["pushes"][0].content.decode()
+    settled = world["pushes"][0].content.decode()
+    assert "Contained: Bastion paused" in settled and "asking to move the file" in settled
     settle(world)                                             # settled once, never resent
     assert len(world["pushes"]) == 1
     assert world["system"].signals == [(4000, signal.SIGSTOP)]
@@ -289,6 +292,11 @@ def test_push_wording_when_some_outcomes_are_unknown(world):
     assert "Nothing was" not in line((pause, "error"), (move, "unknown"))
     both = line((pause, "executed"), (move, "unknown"))
     assert "Contained: Bastion paused" in both and "didn't confirm" in both
+    assert "asked to move" in both                        # it can't have moved it
+    offered = ActionResponse(action="disable_launch_item", status="executed",
+                             follow_up_approval_id="a1")
+    inc.responses = [offered]
+    assert "Deleting it for good is waiting" in response_line(inc)
     assert "Nothing was" not in line((pause, "undone"))   # contained, then undone by hand
 
 
@@ -358,9 +366,10 @@ def test_credential_theft_contains_the_program_that_read_the_file(world, mode):
     # the reader is the target, never the key it read
     assert [r["args"] for r in got] == [{"pid": 4000, "path": str(world["evil"])},
                                         {"path": str(world["evil"])}]
-    assert [r["status"] for r in got] == ["executed" if mode == "on" else "shadow"] * 2
+    assert [r["status"] for r in got] == ["executed" if mode == "on" else "shadow",
+                                          "pending_approval"]
     assert world["system"].signals == ([(4000, signal.SIGSTOP)] if mode == "on" else [])
-    assert world["evil"].exists() == (mode == "shadow")
+    assert world["evil"].exists()
 
 
 def test_system_program_that_read_a_secret_is_never_quarantined(world):
@@ -628,27 +637,41 @@ def test_doctor_reports_the_executor(cfg):
     assert got["audit log"].status == "ok"
 
 
-def test_repeated_detection_does_not_re_ask_denied_delete(world):
-    world["executor"].set_mode("on")
-    inc = world["run"]()
-    pending = world["executor"].list_approvals()
-    assert len(pending) == 1 and pending[0]["command"]["action"] == "delete_quarantined"
-    world["executor"].deny_local(pending[0]["id"])
-    assert world["executor"].list_approvals() == []
+def test_disabled_startup_item_offers_its_deletion_once(world, tmp_path):
+    import plistlib
 
-    # Another proposal for the same detection/binary within 10 minutes
-    r = world["gw"].propose(Proposal(
-        incident_id=inc.id, detection_id=inc.detection_id, agent="sentry",
-        action="quarantine_file", verdict="malicious", confidence=0.95))
-    assert r["status"] == "executed" and r.get("duplicate") is True
+    plist = tmp_path / "Users" / "colin" / "Library" / "LaunchAgents" / "evil.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(plistlib.dumps({"Label": "evil", "ProgramArguments": ["/x"]}))
+    world["cfg"].executor.user_launch_dir_pattern = f"^{plist.parent}/"
+    world["executor"].set_mode("on")
+    Pipeline(world["cfg"], world["store"]).handle(RawRecord("osquery", file_event(
+        str(plist), str(world["evil"]), pid=4000, event_type="create")))
+    det = next(d for d in world["edge"].query("pending")
+               if (d["subject"].get("file") or {}).get("path") == str(plist))
+
+    def propose():
+        return world["gw"].propose(Proposal(
+            incident_id="i", detection_id=det["detection_id"], agent="anchor",
+            action="disable_launch_item", verdict="malicious", confidence=0.95))
+
+    first = propose()
+    assert first["status"] == "executed" and not plist.exists()
+    [pending] = world["executor"].list_approvals()
+    assert pending["command"]["action"] == "delete_disabled_item"
+    assert first["follow_up"]["approval_id"] == pending["id"]
+    world["executor"].deny_local(pending["id"])
+    # the same detection again within 10 minutes doesn't ask a second time
+    again = propose()
+    assert again["status"] == "executed" and again["duplicate"] is True
     assert world["executor"].list_approvals() == []
 
 
 def test_follow_up_finds_older_action_past_limit_200(world):
     world["executor"].set_mode("on")
     world["run"]()
+    world["executor"].approve_local(world["executor"].list_approvals()[0]["id"])
     old = next(a for a in world["executor"].list_actions() if a["action"] == "quarantine_file")
-    world["executor"].deny_local(world["executor"].list_approvals()[0]["id"])
     # Push the original action past the 200 most recent actions
     base_ts = old["ts_ms"] + 1000
     for i in range(205):

@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 59 | 2026-12-25 | Actions, Push | A confident verdict could move an installed program without asking; an inconclusive finding on a high rule never alerted; the push hid a waiting approval | fixed |
 | 58 | 2026-12-25 | Collection, Push | The log line after an oversized one could be dropped; live push always said "shadow mode, nothing was blocked" | fixed |
 | 57 | 2026-12-25 | Detection, Agents | Working folder and unsigned programs' history missing for the analyst, lines lost from an emptied log, `bash -c "…" -` read as a stdin script, four rules' exclusions matched a name or part of a path | fixed |
 | 56 | 2026-12-25 | Actions, Install | Quarantine swap message, deny/approve race, five Cedar protected paths missing, setup mode message, Tailscale fallback, `.dockerignore`, edge token file mode and script cleanup | fixed |
@@ -69,6 +70,29 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 59. Quarantine ran without asking, and quiet inconclusive findings
+
+**Symptom.** Found in review, not seen on the Mac:
+- *Malicious* at 80 % moved the program's file to the vault on its own, including programs
+  installed under `/Users`.
+- An *inconclusive* finding on a high or critical rule only showed up as a count in the digest.
+- When one action ran and another was waiting for approval, the push only mentioned the first.
+
+**Cause.** `sentry-auto-contain` covered both of Sentry's actions. `enforce_policy` had no
+inconclusive case, so the model's own `notify` decided. `response_line` stopped at the first
+kind of outcome it found.
+
+**Fix.** Quarantine always waits for a passkey: the Cedar policy forbids it otherwise, and the
+executor's `AUTOMATIC` list leaves it out, whatever a signed command says. Pausing a program
+and disabling a launch item are still automatic. An inconclusive finding never gets a lower
+severity than its rule, notifies at high or critical, and counts under "to review" in the
+digest and the console. The push names what was done and what is waiting. The two prompts say
+the same; the paid evaluation wasn't re-run for that one sentence.
+
+Tests: `test_quarantine_waits_for_approval_even_if_marked_automatic`,
+`test_autonomy_on_pauses_the_program_and_asks_before_moving_its_file`,
+`test_inconclusive_high_findings_are_pushed`.
 
 ## 58. Line lost after an oversized one, and a stale push text
 

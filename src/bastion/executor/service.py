@@ -3,9 +3,10 @@
 Flow for one command from the gateway:
 
     verify signature, expiry and nonce  ->  validate arguments  ->  safety check
-        tier 2, or not marked automatic  ->  stored as a pending approval (passkey needed)
-        tier 1 automatic, shadow mode    ->  recorded as "would have done"
-        tier 1 automatic, autonomy on    ->  rate limit  ->  execute  ->  undo record
+        not marked automatic, or an action
+        that never is (`AUTOMATIC`)      ->  stored as a pending approval (passkey needed)
+        automatic, shadow mode           ->  recorded as "would have done"
+        automatic, autonomy on           ->  rate limit  ->  execute  ->  undo record
 
 An approval executes the request exactly as stored. The passkey signs a challenge
 derived from that request's hash, so approving one thing can't authorize another.
@@ -26,7 +27,15 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from bastion.config import Config
-from bastion.executor.actions import TIERS, Actions, Failed, Refused, System, clean_args
+from bastion.executor.actions import (
+    AUTOMATIC,
+    TIERS,
+    Actions,
+    Failed,
+    Refused,
+    System,
+    clean_args,
+)
 from bastion.executor.store import ExecStore, canonical
 
 log = logging.getLogger(__name__)
@@ -134,7 +143,7 @@ class Executor:
             self.store.audit("command_refused", {"action": action, "why": str(exc), **meta})
             return {"status": "refused", "detail": str(exc)}
         tier = TIERS[action]
-        auto = cmd.get("auto") is True and tier == 1  # tier 2 is never automatic
+        auto = cmd.get("auto") is True and action in AUTOMATIC
         # One event often raises several detections. The same action on the same target
         # is done (or asked, or shadow-logged) once, not once per detection.
         same = self.store.pending_same_approval(action_hash(action, args), now)

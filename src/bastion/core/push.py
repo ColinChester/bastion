@@ -60,8 +60,12 @@ def incident_push(inc: Incident, settings: Settings) -> tuple[str, str, str, str
     """(title, body, priority, tags, click) for an incident push notification."""
     d = inc.decision
     icon = "rotating_light" if d.verdict == Verdict.MALICIOUS else "warning"
-    body = (f"{d.verdict.value.capitalize()} ({d.confidence:.0%} confident, "
-            f"{d.severity} severity). " + response_line(inc))
+    if d.verdict == Verdict.INCONCLUSIVE:
+        body = f"Bastion couldn't tell whether this is a threat ({d.severity} severity). "
+    else:
+        body = (f"{d.verdict.value.capitalize()} ({d.confidence:.0%} confident, "
+                f"{d.severity} severity). ")
+    body += response_line(inc)
     page = "approvals" if any(r.status == "pending_approval" or r.follow_up_approval_id
                               for r in inc.responses) else f"incident/{inc.id}"
     click = f"{settings.console_url}/{page}" if settings.console_url else ""
@@ -71,6 +75,11 @@ def incident_push(inc: Incident, settings: Settings) -> tuple[str, str, str, str
 _ACTION_WORDS = {"suspend_process": "paused the program",
                  "quarantine_file": "moved the file to quarantine",
                  "disable_launch_item": "disabled the startup item"}
+_ASK_WORDS = {"suspend_process": "pause the program",
+              "quarantine_file": "move the file to quarantine",
+              "disable_launch_item": "disable the startup item"}
+# With no answer from the Mac. A quarantine can only have been asked for, never run.
+_UNSURE_WORDS = {**_ACTION_WORDS, "quarantine_file": "asked to move the file to quarantine"}
 
 
 def response_line(inc: Incident) -> str:
@@ -81,7 +90,7 @@ def response_line(inc: Incident) -> str:
     reverted = [r for r in inc.responses if r.status in ("undone", "deleted")]
     unsure = [r for r in inc.responses if r.status in ("unknown", "no_record")]
     if unsure:
-        what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in unsure)
+        what = " and ".join(_UNSURE_WORDS.get(r.action, r.action) for r in unsure)
         rest = [r for r in inc.responses
                 if r.status in ("executed", "pending_approval", "shadow", "undone", "deleted")]
         first = response_line(inc.model_copy(update={"responses": rest})) + " " if rest else ""
@@ -89,14 +98,20 @@ def response_line(inc: Incident) -> str:
             return (f"{first}The Mac didn't confirm whether Bastion {what}. The incident page "
                     "will show the result.")
         return f"{first}The Mac has no record that Bastion {what}. Check the incident page."
+    parts = []
     if done:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in done)
-        return f"Contained: Bastion {what}. You can undo this in the console."
-    if waiting:
-        return "Bastion is asking to contain it: approve or deny in the console."
+        parts.append(f"Contained: Bastion {what}. You can undo this in the console.")
+        if any(r.follow_up_approval_id for r in done):
+            parts.append("Deleting it for good is waiting for your decision there.")
     if shadow:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in shadow)
-        return f"Shadow mode: Bastion would have {what}. Nothing was changed."
+        parts.append(f"Shadow mode: Bastion would have {what}. Nothing was changed.")
+    if waiting:
+        what = " and ".join(_ASK_WORDS.get(r.action, r.action) for r in waiting)
+        parts.append(f"Bastion is asking to {what}: approve or deny in the console.")
+    if parts:
+        return " ".join(parts)
     if reverted:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in reverted)
         return f"Bastion {what}. That has since been undone or deleted in the console."
@@ -112,14 +127,13 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     total = sum(counts.values())
     lines = []
     aside = store.set_aside_count(since)
+    flagged = store.to_review(since)
     if total:
         order = ("malicious", "suspicious", "inconclusive", "benign")
         lines.append(f"{total} detections triaged: "
                      + ", ".join(f"{counts[v]} {v}" for v in order if counts.get(v)))
-        flagged = [i for i in store.list_incidents(since)
-                   if i["verdict"] in ("malicious", "suspicious")]
-        for i in flagged[:5]:
-            lines.append(f"• {i['headline']}")
+        for headline in flagged[:5]:
+            lines.append(f"• {headline}")
         if len(flagged) > 5:
             lines.append(f"• and {len(flagged) - 5} more")
     else:
@@ -142,6 +156,6 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     lines.append(f"Model spend: ${store.spend_since(since):.2f} in the last 24 h, "
                  f"${store.spend_month(now_ms):.2f} of ${settings.monthly_cap_usd:.0f} "
                  "this month.")
-    bad = counts.get("malicious", 0) + counts.get("suspicious", 0) + aside
-    title = (f"Bastion daily: {bad} to review" if bad else "Bastion daily: all quiet")
+    title = (f"Bastion daily: {len(flagged)} to review" if flagged
+             else "Bastion daily: all quiet")
     return title, "\n".join(lines)

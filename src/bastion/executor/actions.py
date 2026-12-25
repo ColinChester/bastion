@@ -1,7 +1,8 @@
 """The actions the executor can take, and the safety checks each one enforces.
 
 Tier 1 actions contain a threat and can be undone exactly. Tier 2 actions finish the job
-permanently and can only run with a passkey approval. Every action:
+permanently and can only run with a passkey approval. Moving a file to quarantine needs
+that approval too, although it can be undone. Every action:
 
 - takes typed arguments (anything else is rejected before a check runs)
 - has `check`, which decides whether the target is allowed, with no side effects
@@ -35,6 +36,9 @@ TIERS: dict[str, int] = {
     "delete_quarantined": 2,
     "delete_disabled_item": 2,
 }
+
+# The only actions that may run without an approval, whatever a signed command claims.
+AUTOMATIC = frozenset({"suspend_process", "disable_launch_item"})
 
 ARG_SPECS: dict[str, dict[str, type]] = {
     "suspend_process": {"pid": int, "path": str},

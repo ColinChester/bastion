@@ -2,7 +2,7 @@
 {% block crumb %}incidents, last {{ days }} days{% endblock %}
 {% block body %}
 <div class="card stats">
-  <div class="stat"><b>{{ counts.get("malicious", 0) + counts.get("suspicious", 0) + set_aside }}</b>
+  <div class="stat"><b>{{ to_review }}</b>
     <span class="muted">to review</span></div>
   <div class="stat"><b>{{ counts.get("benign", 0) }}</b><span class="muted">benign</span></div>
   <div class="stat"><b>{{ counts.get("inconclusive", 0) }}</b>
