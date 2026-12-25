@@ -377,11 +377,11 @@ class Worker:
             return
         incident = set_aside(det, exc)
         self.store.save_incident(incident)
-        self.edge.ack(det_id)
         log.error("detection %d set aside after %d failed tries (incident %s)", det_id,
                   MAX_TRIES, incident.id)
         if incident.decision.notify:
             self._push_incident(incident)
+        self.edge.ack(det_id)   # last, as in run_once
 
     def maybe_digest(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(self.store.tz)

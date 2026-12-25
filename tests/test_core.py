@@ -513,6 +513,22 @@ def test_failed_ack_does_not_skip_the_push(env, monkeypatch):
     assert env["edge"].query("pending") == [] and len(env["pushes"]) == 1
 
 
+def test_failed_ack_does_not_skip_the_push_of_a_detection_set_aside(env, monkeypatch):
+    start_at_zero(env)
+    w, _ = worker(env, standard_script())
+    [det] = env["edge"].query("pending")[:1]
+    env["core"].add_triage_failure(det["detection_id"], True)
+    env["core"].add_triage_failure(det["detection_id"], True)
+
+    def down(_):
+        raise EdgeError("bastiond restarting")
+
+    monkeypatch.setattr(env["edge"], "ack", down)
+    with pytest.raises(EdgeError):
+        w._failed(det, ValueError("x"), counted=True)
+    assert len(env["pushes"]) == 1
+
+
 def test_digest_counts_and_health(env):
     start_at_zero(env)
     w, _ = worker(env, standard_script())

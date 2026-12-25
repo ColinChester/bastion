@@ -44,10 +44,10 @@ def _as_sudo_user():
     if os.geteuid() != 0 or not (uid and gid):
         yield
         return
-    os.setgroups([int(gid)])
-    os.setegid(int(gid))
-    os.seteuid(int(uid))
     try:
+        os.setgroups([int(gid)])   # not restored: root needs none, and macOS can't set them all
+        os.setegid(int(gid))
+        os.seteuid(int(uid))
         yield
     except PermissionError as exc:
         sys.exit(f"Can't write {exc.filename}: choose a folder you own.")
