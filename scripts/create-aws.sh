@@ -43,7 +43,8 @@ cleanup() {
   rm -rf "$WORK_DIR"
   unset TS_KEY ALERT_EMAIL
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM   # without the exit, bash would clean up and carry on
 
 render_files() {
   local ami_id="$1"

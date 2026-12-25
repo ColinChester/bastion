@@ -123,8 +123,10 @@ Each is a pull request with tests.
 - [ ] **Setup scripts:** a `BASTION_CORE_HOST` setting. When it names the server,
       `setup-phase2.sh`, `setup-phase3.sh` and `bastion console` use the server's address and
       update only the Mac's parts.
-- [ ] **`deploy/aws/bastion.yaml`:** a CloudFormation template for everything in step 3.
-- [ ] **`deploy/aws/cloud-init.yaml`:** Docker, Tailscale from its signed apt repository,
+- [x] **`deploy/aws/bastion.yaml`:** a CloudFormation template for everything in step 3, and
+      `scripts/create-aws.sh`, which asks for the account id before it creates anything
+      (`--dry-run` makes no AWS call).
+- [x] **`deploy/aws/cloud-init.yaml`:** Docker, Tailscale from its signed apt repository,
       automatic security updates, a 1 GB swap file, a 200 MB journal cap.
 - [ ] **`scripts/deploy-aws.sh`:** builds on the Mac (also Arm), streams the image over
       Tailscale SSH, starts it, checks health, keeps one previous version for rollback.
@@ -153,8 +155,7 @@ Each is a pull request with tests.
 
 - [ ] **Confirm the AWS account.** It must be yours to keep, not one managed by someone else, and it
       must allow EC2 in `us-east-2`.
-- [ ] Set a $5 monthly budget with an email alert.
-- [ ] Deploy the template in `us-east-2`. It creates:
+- [ ] Run `./scripts/create-aws.sh` with an email address for the $5 monthly budget alert. It creates:
   - a VPC with an IPv6 range, and an IPv6-only subnet with an egress-only gateway;
   - a security group with **no inbound rules**;
   - one `t4g.small`: `standard` CPU credits, no IAM role, termination protection, metadata over

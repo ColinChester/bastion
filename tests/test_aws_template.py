@@ -101,6 +101,9 @@ elif args[:2] == ["cloudformation", "validate-template"]:
     if {mode!r} == "validate_fail":
         print("bad template", file=sys.stderr)
         sys.exit(255)
+    if {mode!r} == "interrupted":
+        import os, signal
+        os.kill(os.getppid(), signal.SIGINT)
 elif args[:2] == ["cloudformation", "create-stack"]:
     print("arn:aws:cloudformation:us-east-2:111122223333:stack/bastion/id")
 elif args[:2] == ["cloudformation", "wait"]:
@@ -385,6 +388,15 @@ def test_create_aws_cleans_up_on_validation_failure(tmp_path):
     assert secret not in proc.stdout
     assert secret not in proc.stderr
     assert all(secret not in " ".join(c) for c in calls)
+    assert all(c[:2] != ["cloudformation", "create-stack"] for c in calls)
+
+
+def test_create_aws_stops_when_interrupted(tmp_path):
+    proc, calls, leftovers = _run_create_script(
+        tmp_path, [], stdin="111122223333\ntskey-auth-abc\n\n", mode="interrupted"
+    )
+    assert proc.returncode == 130
+    assert leftovers == []
     assert all(c[:2] != ["cloudformation", "create-stack"] for c in calls)
 
 
