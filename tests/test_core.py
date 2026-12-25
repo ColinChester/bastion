@@ -516,3 +516,136 @@ def test_warden_answering_in_text_is_asked_again(env):
     assert calls["n"] == 2
     assert inc.decision.headline == "Gatekeeper was switched off"
     assert inc.errors == ["Warden attempt 1: no submit_decision call"]
+
+
+# ---- PR A: core reliability (issue 55) --------------------------------------------------
+
+def test_failed_incident_push_is_retried_without_duplicates(env, monkeypatch):
+    from bastion.core import worker as worker_mod
+
+    start_at_zero(env)
+    up = {"ok": False}
+
+    def transport(request):
+        env["pushes"].append(request)
+        return httpx.Response(200 if up["ok"] else 503, json={})
+
+    env["pusher"] = Pusher(env["settings"],
+                           httpx.Client(transport=httpx.MockTransport(transport)))
+    w, _ = worker(env, standard_script())
+    assert w.run_once() == 1
+    assert len(env["pushes"]) == 1
+    assert env["edge"].query("pending") == []  # triage still succeeded and acked
+
+    # Another detection in the same outage queues without holding up triage
+    seed(env, 1)
+    assert w.run_once() == 1
+    assert len(env["pushes"]) == 1  # backed off, didn't hammer ntfy
+
+    monkeypatch.setattr(worker_mod, "PUSH_RETRY_MS", (0,))
+    up["ok"] = True
+    env["pushes"].clear()
+    # Force retry window open
+    w._push_pause_until = 0
+    env["core"].db.execute("UPDATE pending_pushes SET next_ms = 0")
+    w.run_once()
+    assert len(env["pushes"]) == 2
+    env["pushes"].clear()
+    w.run_once()
+    assert env["pushes"] == []  # delivered once, never duplicated
+
+
+def test_failed_cap_notice_and_digest_are_retried(env):
+    from datetime import datetime
+
+    start_at_zero(env)
+    up = {"ok": False}
+
+    def transport(request):
+        env["pushes"].append(request)
+        return httpx.Response(200 if up["ok"] else 503, json={})
+
+    env["pusher"] = Pusher(env["settings"],
+                           httpx.Client(transport=httpx.MockTransport(transport)))
+    w, _ = worker(env, standard_script())
+
+    # Daily digest fails -> not marked sent -> retried when ntfy recovers
+    now = datetime(2026, 12, 25, 9, 0, tzinfo=env["core"].tz)
+    assert w.maybe_digest(now) is False
+    assert env["core"].get_state("last_digest_date") is None
+    up["ok"] = True
+    env["pushes"].clear()
+    w._push_retry_at.clear()
+    assert w.maybe_digest(now) is True
+    assert len(env["pushes"]) == 1
+    assert w.maybe_digest(now) is False
+    assert len(env["pushes"]) == 1
+
+    # Cap notice fails -> not marked sent -> retried when ntfy recovers
+    up["ok"] = False
+    env["pushes"].clear()
+    env["core"].add_spend("x", "claude-haiku-5-5", 1, 1, 99.0)
+    w.run_once()
+    assert env["core"].get_state("cap_notice_date") is None
+    up["ok"] = True
+    env["pushes"].clear()
+    w._push_retry_at.clear()
+    w.run_once()
+    assert len(env["pushes"]) == 1 and "paused" in env["pushes"][0].headers["Title"]
+    assert env["core"].get_state("cap_notice_date") is not None
+    w.run_once()
+    assert len(env["pushes"]) == 1
+
+
+def test_set_state_surfaces_database_errors():
+    import sqlite3
+
+    store = CoreStore(":memory:")
+    store.close()
+    with pytest.raises(sqlite3.Error):
+        store.set_state("k", "v")
+
+
+def test_short_gateway_token_refused_and_no_worker_fallback(env):
+    from bastion.core import cli as core_cli
+
+    s = Settings(data_dir=env["settings"].data_dir, edge_token="e" * 40,
+                 gateway_url="http://gateway:8788", gateway_token="short")
+    w = Worker(s, env["core"], env["edge"], ScriptedClient(standard_script()), env["pusher"])
+    assert w.gateway is None
+    with pytest.raises(SystemExit):
+        core_cli._gateway(s)
+    # Observe-only (empty token, even with compose default URL) still returns None
+    observe = Settings(data_dir=env["settings"].data_dir, edge_token="e" * 40,
+                       gateway_url="http://gateway:8788", gateway_token="")
+    assert core_cli._gateway(observe) is None
+
+
+@pytest.mark.parametrize("resp", [
+    httpx.Response(200, text="<html>bad gateway</html>"),
+    httpx.Response(502, text="bad gateway"),
+    httpx.Response(200, json=["not", "a", "dict"]),
+    httpx.Response(200, json={}),
+])
+def test_edge_client_query_handles_bad_json(resp):
+    from bastion.core.edge import EdgeClient, EdgeError
+
+    client = EdgeClient("http://mac.test", "t" * 40)
+    client._http = httpx.Client(base_url="http://mac.test",
+                                transport=httpx.MockTransport(lambda _: resp))
+    with pytest.raises(EdgeError):
+        client.query("pending")
+
+
+def test_digest_labels_rolling_24h_spend(env):
+    _, body = digest_text(env["core"], None, env["settings"])
+    assert "in the last 24 h" in body
+    assert "today" not in body
+
+
+def test_process_activity_description_matches_what_it_returns():
+    from bastion.core.tools import PROCESS_ACTIVITY
+
+    desc = PROCESS_ACTIVITY.description.lower()
+    assert "executions and listening ports" in desc
+    assert "not file events or outbound sockets" in desc

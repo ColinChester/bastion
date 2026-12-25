@@ -422,10 +422,15 @@ class Executor:
         return {"status": "undone", "action_id": action_id, "detail": detail}
 
     # ---- views (for the console) --------------------------------------------------
+    _ACTION_VIEW = ("id", "ts_ms", "action", "args", "tier", "auto", "status", "incident_id",
+                    "agent", "reason", "detail")
+
+    def get_action(self, action_id: str) -> dict | None:
+        a = self.store.get_action(action_id)
+        return {k: a[k] for k in self._ACTION_VIEW} if a else None
+
     def list_actions(self, limit: int = 50) -> list[dict]:
-        keep = ("id", "ts_ms", "action", "args", "tier", "auto", "status", "incident_id",
-                "agent", "reason", "detail")
-        return [{k: a[k] for k in keep} for a in self.store.list_actions(limit)]
+        return [{k: a[k] for k in self._ACTION_VIEW} for a in self.store.list_actions(limit)]
 
     def list_approvals(self, status: str | None = "pending") -> list[dict]:
         self.store.expire_approvals(_now())

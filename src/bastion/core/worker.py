@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -27,7 +28,7 @@ from bastion.core.edge import Edge, EdgeError, never_ran
 from bastion.core.graph import fallback_decision, safe_headline, triage
 from bastion.core.models import ModelClient, ModelError
 from bastion.core.playbook import derive_args
-from bastion.core.push import Pusher, digest_text
+from bastion.core.push import Pusher, digest_text, incident_push
 from bastion.core.schemas import ActionResponse, Incident, Verdict
 from bastion.core.settings import Settings
 
@@ -46,6 +47,8 @@ RETRY_WAIT_MS = {1: 60_000, 2: 20 * 60_000}   # after the 1st and 2nd failed try
 SETTLE_MS = 10 * 60_000
 DEDUP_MS = 10 * 60_000         # how far back the executor reuses an earlier action
 SETTLE_DAYS = 7                # stop looking after this; the action stays "unknown"
+PUSH_RETRY_MS = (60_000, 300_000, 900_000, 3_600_000)
+MAX_PUSH_ATTEMPTS = 24
 
 
 class GatewayClient:
@@ -100,8 +103,47 @@ class Worker:
         self.s, self.store, self.edge, self.model = settings, store, edge, model
         self.pusher = pusher or Pusher(settings)
         self.gateway = gateway
-        if gateway is None and settings.gateway_url and settings.gateway_token:
-            self.gateway = GatewayClient(settings.gateway_url, settings.gateway_token)
+        self._push_pause_until = 0
+        self._push_retry_at: dict[str, int] = {}
+
+    def _push_incident(self, inc: Incident, *, settled: bool = False) -> None:
+        if not self.pusher.enabled:
+            return
+        msg = incident_push(inc, self.s)
+        key = f"incident:{inc.id}"
+        if settled and not self.store.has_push(key):
+            key = f"settled:{inc.id}"
+        now = int(time.time() * 1000)
+        if now < self._push_pause_until:
+            self.store.queue_push(key, *msg, self._push_pause_until)
+            return
+        if self.pusher.send(*msg):
+            self.store.drop_push(key)
+        else:
+            next_ms = now + PUSH_RETRY_MS[0]
+            self.store.queue_push(key, *msg, next_ms)
+            self._push_pause_until = next_ms
+
+    def _flush_pushes(self) -> None:
+        if not self.pusher.enabled:
+            return
+        now = int(time.time() * 1000)
+        if now < self._push_pause_until:
+            return
+        for p in self.store.due_pushes(now):
+            if self.pusher.send(p["title"], p["message"], p["priority"],
+                                p["tags"], p["click"]):
+                self.store.drop_push(p["key"])
+                continue
+            attempts = p["attempts"] + 1
+            if attempts >= MAX_PUSH_ATTEMPTS:
+                log.error("giving up on push %s after %d attempts", p["key"], attempts)
+                self.store.drop_push(p["key"])
+                continue
+            delay = PUSH_RETRY_MS[min(attempts - 1, len(PUSH_RETRY_MS) - 1)]
+            self.store.defer_push(p["key"], attempts, now + delay)
+            self._push_pause_until = now + delay
+            break
 
     def respond(self, incident: Incident) -> list[ActionResponse]:
         """Send the analyst's proposed containment to the gateway. The gateway and the
@@ -166,7 +208,7 @@ class Worker:
             self.store.save_incident(inc)
             log.info("incident %s: unconfirmed actions settled: %s", inc.id, after)
             if inc.decision.notify and "unknown" not in after:
-                self.pusher.incident(inc)
+                self._push_incident(inc, settled=True)
 
     @staticmethod
     def _recorded(inc: Incident, r: ActionResponse, actions: list[dict],
@@ -241,18 +283,29 @@ class Worker:
     def run_once(self) -> int:
         """Triage what is pending. Returns how many detections were triaged."""
         try:
+            self._flush_pushes()
+        except Exception:   # must never hold up triage
+            log.exception("retrying failed pushes failed")
+        try:
             self.settle()
         except Exception:   # must never hold up triage
             log.exception("looking up unconfirmed actions failed")
         cap = self.over_cap()
         if cap:
             today = datetime.now(self.store.tz).date().isoformat()
+            now_ms = int(time.time() * 1000)
             if self.store.get_state(CAP_NOTICE) != today:
-                self.store.set_state(CAP_NOTICE, today)
-                self.pusher.send("Bastion: triage paused",
-                                 f"Model spend reached the {cap}. Detections are still "
-                                 "recorded and will be triaged when the limit resets.",
-                                 tags="money_with_wings")
+                if not self.pusher.enabled:
+                    self.store.set_state(CAP_NOTICE, today)
+                elif now_ms >= self._push_retry_at.get(CAP_NOTICE, 0):
+                    if self.pusher.send("Bastion: triage paused",
+                                        f"Model spend reached the {cap}. Detections are still "
+                                        "recorded and will be triaged when the limit resets.",
+                                        tags="money_with_wings"):
+                        self.store.set_state(CAP_NOTICE, today)
+                        self._push_retry_at.pop(CAP_NOTICE, None)
+                    else:
+                        self._push_retry_at[CAP_NOTICE] = now_ms + PUSH_RETRY_MS[0]
             return 0
         calls = self.store.model_calls()
         done, model_errors = 0, []
@@ -286,7 +339,7 @@ class Worker:
                      incident.title, d.verdict.value, d.confidence * 100, incident.cost_usd,
                      len(incident.tool_calls))
             if d.notify:
-                self.pusher.incident(incident)
+                self._push_incident(incident)
             if self.over_cap():
                 break
         # A model error is the detection's own only if the provider answered something in
@@ -328,7 +381,7 @@ class Worker:
         log.error("detection %d set aside after %d failed tries (incident %s)", det_id,
                   MAX_TRIES, incident.id)
         if incident.decision.notify:
-            self.pusher.incident(incident)
+            self._push_incident(incident)
 
     def maybe_digest(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(self.store.tz)
@@ -340,14 +393,23 @@ class Worker:
         if now - due > timedelta(hours=6):  # started late in the day: skip, don't spam
             self.store.set_state(LAST_DIGEST, today)
             return False
+        if not self.pusher.enabled:
+            self.store.set_state(LAST_DIGEST, today)
+            return False
+        now_ms = int(now.timestamp() * 1000)
+        if now_ms < self._push_retry_at.get(LAST_DIGEST, 0):
+            return False
         try:
             status = self.edge.query("status")
         except EdgeError:
             status = None
         title, body = digest_text(self.store, status, self.s)
-        self.pusher.send(title, body, priority="low", tags="shield",
-                         click=self.s.console_url)
+        if not self.pusher.send(title, body, priority="low", tags="shield",
+                                click=self.s.console_url):
+            self._push_retry_at[LAST_DIGEST] = now_ms + PUSH_RETRY_MS[0]
+            return False
         self.store.set_state(LAST_DIGEST, today)
+        self._push_retry_at.pop(LAST_DIGEST, None)
         return True
 
     def run_forever(self) -> None:
@@ -365,5 +427,8 @@ class Worker:
             except Exception:
                 backoff = min(max(backoff * 2, 30), 600)
                 log.exception("unexpected error in triage loop; retrying in %d s", backoff)
-            self.store.set_state("heartbeat_ms", str(int(time.time() * 1000)))
+            try:
+                self.store.set_state("heartbeat_ms", str(int(time.time() * 1000)))
+            except sqlite3.Error:
+                log.warning("could not save core heartbeat", exc_info=True)
             time.sleep(backoff)

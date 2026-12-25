@@ -129,10 +129,12 @@ def test_autonomy_on_contains_and_asks_before_deleting(world):
     acts = {a["action"]: a for a in world["executor"].list_actions()}
     assert acts["suspend_process"]["args"] == {"pid": 4000, "path": str(world["evil"])}
     assert acts["quarantine_file"]["args"] == {"path": str(world["evil"])}
-    # permanent deletion is offered, not done
+    # permanent deletion is offered once, on the incident that moved the file (not the dup)
     pending = world["executor"].list_approvals()
     assert [p["command"]["action"] for p in pending] == ["delete_quarantined"]
-    assert inc.responses[1].follow_up_approval_id == pending[0]["id"]
+    first = world["core"].get_incident(world["core"].list_incidents()[-1]["id"])
+    assert first.responses[1].follow_up_approval_id == pending[0]["id"]
+    assert inc.responses[1].follow_up_approval_id is None
     body = world["pushes"][0].content.decode()
     assert "Contained" in body and "/" not in body.replace("and/or", "")
     assert world["pushes"][0].headers["Click"].endswith("/approvals")
@@ -624,3 +626,35 @@ def test_doctor_reports_the_executor(cfg):
     assert "shadow mode, day 1" in got["executor"].detail
     assert got["passkey"].status == "warn" and "enroll" in got["passkey"].fix
     assert got["audit log"].status == "ok"
+
+
+def test_repeated_detection_does_not_re_ask_denied_delete(world):
+    world["executor"].set_mode("on")
+    inc = world["run"]()
+    pending = world["executor"].list_approvals()
+    assert len(pending) == 1 and pending[0]["command"]["action"] == "delete_quarantined"
+    world["executor"].deny_local(pending[0]["id"])
+    assert world["executor"].list_approvals() == []
+
+    # Another proposal for the same detection/binary within 10 minutes
+    r = world["gw"].propose(Proposal(
+        incident_id=inc.id, detection_id=inc.detection_id, agent="sentry",
+        action="quarantine_file", verdict="malicious", confidence=0.95))
+    assert r["status"] == "executed" and r.get("duplicate") is True
+    assert world["executor"].list_approvals() == []
+
+
+def test_follow_up_finds_older_action_past_limit_200(world):
+    world["executor"].set_mode("on")
+    world["run"]()
+    old = next(a for a in world["executor"].list_actions() if a["action"] == "quarantine_file")
+    world["executor"].deny_local(world["executor"].list_approvals()[0]["id"])
+    # Push the original action past the 200 most recent actions
+    base_ts = old["ts_ms"] + 1000
+    for i in range(205):
+        world["executor"].store.add_action({
+            "id": f"newer{i:06d}", "ts_ms": base_ts + i, "action": "suspend_process",
+            "args": {"pid": 9000 + i, "path": "/tmp/x"}, "tier": 1, "auto": True,
+            "status": "shadow", "incident_id": "", "agent": "sentry", "reason": "", "detail": ""})
+    result = world["gateway"].follow_up(old["id"], "requested from the console")
+    assert result["status"] == "pending_approval"

@@ -62,7 +62,8 @@ BINARY_HISTORY = Tool(
     ("path",))
 PROCESS_ACTIVITY = Tool(
     "get_process_activity",
-    "Everything recorded for one pid within an hour: executions, file events, sockets.",
+    "Executions and listening ports recorded for one pid within an hour (not file events "
+    "or outbound sockets).",
     "process-activity", {"pid": ("integer", "Process id."), "at_ms": _AT}, ("pid", "at_ms"))
 FILE_ACTIVITY = Tool(
     "get_file_activity",

@@ -53,15 +53,19 @@ class Pusher:
             return False
 
     def incident(self, inc: Incident) -> bool:
-        d = inc.decision
-        icon = "rotating_light" if d.verdict == Verdict.MALICIOUS else "warning"
-        body = (f"{d.verdict.value.capitalize()} ({d.confidence:.0%} confident, "
-                f"{d.severity} severity). " + response_line(inc))
-        page = "approvals" if any(r.status == "pending_approval" or r.follow_up_approval_id
-                                  for r in inc.responses) else f"incident/{inc.id}"
-        click = f"{self.s.console_url}/{page}" if self.s.console_url else ""
-        return self.send(f"Bastion: {d.headline}", body,
-                         priority=_PRIORITY.get(d.severity, "default"), tags=icon, click=click)
+        return self.send(*incident_push(inc, self.s))
+
+
+def incident_push(inc: Incident, settings: Settings) -> tuple[str, str, str, str, str]:
+    """(title, body, priority, tags, click) for an incident push notification."""
+    d = inc.decision
+    icon = "rotating_light" if d.verdict == Verdict.MALICIOUS else "warning"
+    body = (f"{d.verdict.value.capitalize()} ({d.confidence:.0%} confident, "
+            f"{d.severity} severity). " + response_line(inc))
+    page = "approvals" if any(r.status == "pending_approval" or r.follow_up_approval_id
+                              for r in inc.responses) else f"incident/{inc.id}"
+    click = f"{settings.console_url}/{page}" if settings.console_url else ""
+    return (f"Bastion: {d.headline}", body, _PRIORITY.get(d.severity, "default"), icon, click)
 
 
 _ACTION_WORDS = {"suspend_process": "paused the program",
@@ -135,7 +139,7 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
             lines.append(f"Sensors healthy ({ev:,} events).")
     else:
         lines.append("⚠ Could not reach bastiond on the Mac.")
-    lines.append(f"Model spend: ${store.spend_since(since):.2f} today, "
+    lines.append(f"Model spend: ${store.spend_since(since):.2f} in the last 24 h, "
                  f"${store.spend_month(now_ms):.2f} of ${settings.monthly_cap_usd:.0f} "
                  "this month.")
     bad = counts.get("malicious", 0) + counts.get("suspicious", 0) + aside

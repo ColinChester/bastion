@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import sqlite3
 import time
@@ -46,6 +45,16 @@ CREATE TABLE IF NOT EXISTS triage_failures (
     last_ms      INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pending_pushes (
+    key       TEXT PRIMARY KEY,
+    title     TEXT NOT NULL,
+    message   TEXT NOT NULL,
+    priority  TEXT NOT NULL,
+    tags      TEXT NOT NULL,
+    click     TEXT NOT NULL,
+    attempts  INTEGER NOT NULL,
+    next_ms   INTEGER NOT NULL
+);
 """
 
 
@@ -179,6 +188,34 @@ class CoreStore:
         return row[0] if row else None
 
     def set_state(self, key: str, value: str) -> None:
-        with contextlib.suppress(sqlite3.Error):
-            self.db.execute("INSERT INTO state VALUES (?, ?) ON CONFLICT(key) DO UPDATE "
-                            "SET value = excluded.value", (key, value))
+        self.db.execute("INSERT INTO state VALUES (?, ?) ON CONFLICT(key) DO UPDATE "
+                        "SET value = excluded.value", (key, value))
+
+    # ---- pending pushes -----------------------------------------------------------
+    def queue_push(self, key: str, title: str, message: str, priority: str, tags: str,
+                   click: str, next_ms: int) -> None:
+        self.db.execute(
+            "INSERT INTO pending_pushes VALUES (?, ?, ?, ?, ?, ?, 1, ?) "
+            "ON CONFLICT(key) DO UPDATE SET title = excluded.title, "
+            "message = excluded.message, priority = excluded.priority, "
+            "tags = excluded.tags, click = excluded.click, next_ms = excluded.next_ms",
+            (key, title, message, priority, tags, click, next_ms))
+
+    def has_push(self, key: str) -> bool:
+        return self.db.execute("SELECT 1 FROM pending_pushes WHERE key = ?",
+                               (key,)).fetchone() is not None
+
+    def due_pushes(self, now_ms: int, limit: int = 20) -> list[dict]:
+        keys = ("key", "title", "message", "priority", "tags", "click", "attempts", "next_ms")
+        rows = self.db.execute(
+            "SELECT key, title, message, priority, tags, click, attempts, next_ms "
+            "FROM pending_pushes WHERE next_ms <= ? ORDER BY next_ms LIMIT ?",
+            (now_ms, limit)).fetchall()
+        return [dict(zip(keys, r, strict=True)) for r in rows]
+
+    def defer_push(self, key: str, attempts: int, next_ms: int) -> None:
+        self.db.execute("UPDATE pending_pushes SET attempts = ?, next_ms = ? WHERE key = ?",
+                        (attempts, next_ms, key))
+
+    def drop_push(self, key: str) -> None:
+        self.db.execute("DELETE FROM pending_pushes WHERE key = ?", (key,))
