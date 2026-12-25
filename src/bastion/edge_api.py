@@ -48,6 +48,9 @@ def _clip(text, limit: int = MAX_TEXT):
 
 def brief(event: dict) -> dict:
     """A compact view of an OCSF event: what an analyst needs, in few tokens."""
+    if event.get("file") and not event.get("process"):
+        # On a file event the OCSF actor is the program that touched the file, not a parent.
+        event = {**event, "process": ocsf.get(event, "actor.process"), "actor": None}
     g = lambda path: ocsf.get(event, path)  # noqa: E731
     out: dict = {
         "event_id": event.get("_id"),

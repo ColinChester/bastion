@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import exec_cols, oq
+from conftest import exec_cols, file_event, oq
 
 from bastion.collectors import RawRecord
 from bastion.daemon import Pipeline
@@ -53,6 +53,30 @@ def test_process_tree_walks_parents_and_lists_children(seeded):
     assert paths[:3] == ["/usr/sbin/spctl", "/bin/bash", "/bin/zsh"]
     kids = seeded.process_tree(200, (T0 + 1) * 1000)["children"]
     assert {k["process"]["path"] for k in kids} == {"/usr/sbin/spctl", "/usr/bin/curl"}
+
+
+def test_file_detection_names_the_program_that_touched_the_file(cfg):
+    """The opener was sent as "parent" with no process (issue 51)."""
+    store = Store(cfg.db_path)
+    pipe = Pipeline(cfg, store)
+    reader, key = "/Users/colin/Downloads/thing", "/Users/colin/.ssh/id_ed25519"
+    _exec(pipe, reader, "thing --all", 77, 100)
+    pipe.handle(RawRecord("osquery", file_event(key, reader, pid=77)))
+    edge = EdgeQueries(store)
+    det = next(d for d in edge.pending() if d["title"].startswith("Credential Store"))
+    for view in (det["subject"], edge.event(det["event_id"]),
+                 edge.file_activity(key, T0 * 1000)[0]):
+        assert view["process"]["pid"] == 77 and view["process"]["path"] == reader
+        assert view["process"]["cmd_line"] == "thing --all"
+        assert view["file"] == {"path": key} and "parent" not in view
+    # FSEvents doesn't say who touched the file: no process, rather than a wrong one
+    pipe.handle(RawRecord("osquery", oq("fs_events", {
+        "target_path": "/Users/colin/.zshrc", "action": "UPDATED"})))
+    anon = next(d for d in edge.pending() if d["title"].startswith("Shell Startup"))
+    assert "process" not in anon["subject"] and "parent" not in anon["subject"]
+    # process events are unchanged: the actor there really is the parent
+    ran = edge.process_tree(77, T0 * 1000)["lineage_child_first"][0]
+    assert ran["process"]["path"] == reader and ran["parent"]["pid"] == 100
 
 
 def test_binary_history_and_bounds(seeded):
