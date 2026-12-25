@@ -110,7 +110,9 @@ class ActionResponse(BaseModel):
     """What happened to one proposed action after the gateway and executor saw it."""
 
     action: str
-    status: str          # executed | shadow | pending_approval | denied | refused | ...
+    # executed | shadow | pending_approval | denied | refused | ... or, when no answer came:
+    # unknown (still being looked up) | no_record (the Mac has no trace of it)
+    status: str
     detail: str = ""
     policy: str = ""     # auto | approval | deny
     policy_ids: list[str] = Field(default_factory=list)
@@ -135,3 +137,4 @@ class Incident(BaseModel):
     models: dict[str, str] = Field(default_factory=dict)
     errors: list[str] = Field(default_factory=list)
     responses: list[ActionResponse] = Field(default_factory=list)
+    set_aside: bool = False   # triage kept failing; saved without an analysis

@@ -74,6 +74,15 @@ def response_line(inc: Incident) -> str:
     done = [r for r in inc.responses if r.status == "executed"]
     waiting = [r for r in inc.responses if r.status == "pending_approval"]
     shadow = [r for r in inc.responses if r.status == "shadow"]
+    unsure = [r for r in inc.responses if r.status in ("unknown", "no_record")]
+    if unsure:
+        what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in unsure)
+        rest = [r for r in inc.responses if r not in unsure]
+        first = response_line(inc.model_copy(update={"responses": rest})) + " " if rest else ""
+        if any(r.status == "unknown" for r in unsure):
+            return (f"{first}The Mac didn't confirm whether Bastion {what}. The incident page "
+                    "will show the result.")
+        return f"{first}The Mac has no record that Bastion {what}. Check the incident page."
     if done:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in done)
         return f"Contained: Bastion {what}. You can undo this in the console."
@@ -93,11 +102,13 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     counts = store.verdict_counts(since)
     total = sum(counts.values())
     lines = []
+    incidents = store.list_incidents(since)
+    aside = sum(i["set_aside"] for i in incidents)
     if total:
         order = ("malicious", "suspicious", "inconclusive", "benign")
         lines.append(f"{total} detections triaged: "
                      + ", ".join(f"{counts[v]} {v}" for v in order if counts.get(v)))
-        flagged = [i for i in store.list_incidents(since)
+        flagged = [i for i in incidents
                    if i["verdict"] in ("malicious", "suspicious")]
         for i in flagged[:5]:
             lines.append(f"• {i['headline']}")
@@ -105,6 +116,8 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
             lines.append(f"• and {len(flagged) - 5} more")
     else:
         lines.append("No detections in the last 24 hours.")
+    if aside:
+        lines.append(f"⚠ {aside} could not be analysed; look at them in the console.")
     if status:
         stale = [n for n, age in (status.get("sensor_age_s") or {}).items()
                  if age is None or age > 900]
@@ -121,6 +134,6 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     lines.append(f"Model spend: ${store.spend_since(since):.2f} today, "
                  f"${store.spend_month(now_ms):.2f} of ${settings.monthly_cap_usd:.0f} "
                  "this month.")
-    bad = counts.get("malicious", 0) + counts.get("suspicious", 0)
+    bad = counts.get("malicious", 0) + counts.get("suspicious", 0) + aside
     title = (f"Bastion daily: {bad} to review" if bad else "Bastion daily: all quiet")
     return title, "\n".join(lines)

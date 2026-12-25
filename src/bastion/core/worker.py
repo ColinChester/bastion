@@ -5,20 +5,28 @@ Delivery rules:
   re-triages it instead of losing it (the incident table is unique per detection).
 - If the model provider or bastiond is unreachable, nothing is acknowledged and the
   loop backs off; detections wait in bastiond's outbox.
+- A detection that fails while the rest works goes to the back of the queue. After
+  MAX_TRIES it is saved as an incident marked "Not analysed" and acknowledged.
+- An action nobody confirmed is "unknown" until the executor's own records say what
+  happened. It is looked up, never sent again.
 - When a daily or monthly spend cap is hit, triage pauses (one push says so) and resumes
   when the period rolls over.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+import uuid
 from datetime import datetime, timedelta
 
+from bastion.core.agents import failed_finding
 from bastion.core.corestore import CoreStore
-from bastion.core.edge import Edge, EdgeError
-from bastion.core.graph import triage
+from bastion.core.edge import Edge, EdgeError, never_ran
+from bastion.core.graph import fallback_decision, safe_headline, triage
 from bastion.core.models import ModelClient, ModelError
+from bastion.core.playbook import derive_args
 from bastion.core.push import Pusher, digest_text
 from bastion.core.schemas import ActionResponse, Incident, Verdict
 from bastion.core.settings import Settings
@@ -28,6 +36,15 @@ log = logging.getLogger(__name__)
 TRIAGE_FROM = "triage_from_ms"
 LAST_DIGEST = "last_digest_date"
 CAP_NOTICE = "cap_notice_date"
+
+BATCH = 10                     # detections handled per pass
+MAX_TRIES = 3                  # then a detection that keeps failing is set aside
+RETRY_WAIT_MS = {1: 60_000, 2: 20 * 60_000}   # after the 1st and 2nd failed try
+# A command expires 2 minutes after the gateway signs it. Well after that, one the Mac has
+# no record of can no longer run.
+SETTLE_MS = 10 * 60_000
+DEDUP_MS = 10 * 60_000         # how far back the executor reuses an earlier action
+SETTLE_DAYS = 7                # stop looking after this; the action stays "unknown"
 
 
 class GatewayClient:
@@ -50,6 +67,32 @@ class GatewayClient:
         return resp.json()
 
 
+def _reaches_back(records: list[dict], key: str, limit: int, since_ms: int) -> bool:
+    """True if a newest-first list cut at `limit` covers everything since `since_ms`."""
+    return len(records) < limit or records[-1][key] < since_ms
+
+
+def set_aside(det: dict, exc: Exception) -> Incident:
+    """An incident for a detection that could not be analysed, for a person to look at."""
+    def storable(text: str) -> str:   # the text itself may be why it failed
+        return text.encode("utf-8", "replace").decode()
+
+    det = json.loads(storable(json.dumps(det, ensure_ascii=False)))
+    finding = failed_finding(f"it failed {MAX_TRIES} times")
+    decision = fallback_decision(finding, det)
+    title = det.get("title", "")
+    decision.headline = safe_headline(f"Not analysed: {title}", "A detection was not analysed")
+    decision.summary = (f"Bastion tried {MAX_TRIES} times and couldn't analyse this detection, "
+                        "so nothing has judged it. Look at the detection below yourself.")
+    decision.notify = decision.severity in ("high", "critical")
+    return Incident(
+        id=uuid.uuid4().hex[:12], detection_id=int(det["detection_id"]),
+        created_ms=int(time.time() * 1000), rule_id=det.get("rule_id", ""), title=title,
+        rule_severity=det.get("severity", ""), domain="unassigned", detection=det,
+        finding=finding, decision=decision, set_aside=True,
+        errors=[storable(f"{type(exc).__name__}: {exc}")[:300]])
+
+
 class Worker:
     def __init__(self, settings: Settings, store: CoreStore, edge: Edge, model: ModelClient,
                  pusher: Pusher | None = None, gateway=None):
@@ -61,7 +104,8 @@ class Worker:
 
     def respond(self, incident: Incident) -> list[ActionResponse]:
         """Send the analyst's proposed containment to the gateway. The gateway and the
-        executor decide; an unreachable gateway means nothing happens (fail closed)."""
+        executor decide; an unreachable gateway means nothing happens (fail closed). No
+        answer to a request that was sent is "unknown", which `settle` resolves later."""
         d = incident.decision
         if self.gateway is None or d.verdict not in (Verdict.SUSPICIOUS, Verdict.MALICIOUS):
             return []
@@ -78,9 +122,15 @@ class Worker:
                     "verdict": d.verdict.value, "confidence": d.confidence,
                     "reason": d.headline})
             except Exception as exc:
-                log.warning("gateway unreachable, no action taken: %s", exc)
-                out.append(ActionResponse(action=proposed.action, status="error",
-                                          detail="gateway unreachable; nothing was done"))
+                if never_ran(exc):
+                    log.warning("gateway unreachable, no action taken: %s", exc)
+                    out.append(ActionResponse(action=proposed.action, status="error",
+                                              detail="gateway unreachable; nothing was done"))
+                else:
+                    log.warning("no answer from the gateway, outcome unknown: %s", exc)
+                    out.append(ActionResponse(action=proposed.action, status="unknown",
+                                              detail="no answer from the gateway; the action "
+                                                     "may still have run"))
                 continue
             out.append(ActionResponse(
                 action=proposed.action, status=str(r.get("status", "error")),
@@ -89,6 +139,81 @@ class Worker:
                 action_id=r.get("action_id"), approval_id=r.get("approval_id"),
                 follow_up_approval_id=(r.get("follow_up") or {}).get("approval_id")))
         return out
+
+    def settle(self) -> None:
+        """Replace "unknown" outcomes with what the executor recorded. Read-only.
+
+        The executor answers these reads only between commands, so a command that is
+        still running delays the answer instead of looking like one that never ran."""
+        now = int(time.time() * 1000)
+        waiting = self.store.unsettled(now - SETTLE_DAYS * 86_400_000)
+        if not waiting:
+            return
+        try:
+            actions = self.edge.exec_get("actions", limit=200)
+            approvals = self.edge.exec_get("approvals")
+        except EdgeError as exc:
+            log.info("can't look up unconfirmed actions yet: %s", exc)
+            return
+        for inc in waiting:
+            before = [r.status for r in inc.responses]
+            inc.responses = [self._recorded(inc, r, actions, approvals, now)
+                             if r.status == "unknown" else r for r in inc.responses]
+            after = [r.status for r in inc.responses]
+            if after == before:
+                continue
+            self.store.save_incident(inc)
+            log.info("incident %s: unconfirmed actions settled: %s", inc.id, after)
+            if inc.decision.notify and "unknown" not in after:
+                self.pusher.incident(inc)
+
+    @staticmethod
+    def _recorded(inc: Incident, r: ActionResponse, actions: list[dict],
+                  approvals: list[dict], now: int) -> ActionResponse:
+        def found(action: dict | None, approval: dict | None) -> ActionResponse | None:
+            if action:
+                return r.model_copy(update={
+                    "status": action["status"], "detail": action["detail"][:400],
+                    "action_id": action["id"],
+                    "policy": "auto" if action["auto"] else "approval"})
+            if approval and approval["status"] in ("pending", "denied", "expired"):
+                waiting = approval["status"] == "pending"
+                return r.model_copy(update={
+                    "status": "pending_approval" if waiting else approval["status"],
+                    "detail": "waiting for a passkey approval" if waiting
+                              else approval["result"][:400],
+                    "approval_id": approval["id"], "policy": "approval"})
+            return None
+
+        def ours(rec: dict) -> bool:
+            return rec["action"] == r.action and rec.get("incident_id") == inc.id
+
+        # The executor may have answered with an earlier action on the same target instead of
+        # making a new record. One that ran settles it now: the target is contained. A shadow
+        # record or a waiting request doesn't, while our own command could still run.
+        expired = now - inc.created_ms > SETTLE_MS
+        earlier = ("executed", "shadow") if expired else ("executed",)
+        args = derive_args(r.action, inc.detection)
+
+        def same(rec: dict) -> bool:
+            return rec["action"] == r.action and rec["args"] == args
+
+        real = found(next((a for a in actions if ours(a)), None),
+                     next((a for a in approvals if ours(a["command"])), None)) or found(
+            next((a for a in actions if same(a) and a["status"] in earlier
+                  and a["ts_ms"] >= inc.created_ms - DEDUP_MS), None),
+            next((a for a in approvals if expired and same(a["command"])
+                  and a["status"] == "pending"), None))
+        if real:
+            return real
+        if (not expired
+                or any(ours(a["command"]) for a in approvals)       # approved, being run
+                or not _reaches_back(actions, "ts_ms", 200, inc.created_ms)
+                or not _reaches_back(approvals, "created_ms", 50, inc.created_ms)):
+            return r
+        return r.model_copy(update={
+            "status": "no_record", "detail": "no answer came back, and the Mac has no record "
+                                             "of this action"})
 
     def triage_from(self) -> int:
         """Detections older than the core's first start are history, not work."""
@@ -106,7 +231,11 @@ class Worker:
         return None
 
     def run_once(self) -> int:
-        """Triage what is pending. Returns how many detections were handled."""
+        """Triage what is pending. Returns how many detections were triaged."""
+        try:
+            self.settle()
+        except Exception:   # must never hold up triage
+            log.exception("looking up unconfirmed actions failed")
         cap = self.over_cap()
         if cap:
             today = datetime.now(self.store.tz).date().isoformat()
@@ -117,16 +246,28 @@ class Worker:
                                  "recorded and will be triaged when the limit resets.",
                                  tags="money_with_wings")
             return 0
-        pending = self.edge.query("pending", since_ms=self.triage_from(), limit=10) or []
-        done = 0
-        for det in pending:
+        calls = self.store.model_calls()
+        done, model_errors = 0, []
+        for det in self._queue():
             det_id = int(det["detection_id"])
             if self.store.has_detection(det_id):  # saved before a crash; just ack it
                 self.edge.ack(det_id)
                 continue
-            incident = triage(det, settings=self.s, model=self.model, edge=self.edge,
-                              store=self.store)
-            self.store.save_incident(incident)
+            try:
+                incident = triage(det, settings=self.s, model=self.model, edge=self.edge,
+                                  store=self.store)
+                self.store.save_incident(incident)
+            except EdgeError:
+                raise
+            except ModelError as exc:
+                model_errors.append((det, exc))
+                if len(model_errors) == 2:   # probably an outage: don't work through them all
+                    break
+                continue
+            except Exception as exc:
+                log.exception("triage of detection %d failed", det_id)
+                self._failed(det, exc, counted=True)
+                continue
             self.edge.ack(det_id)
             done += 1
             incident.responses = self.respond(incident)
@@ -140,7 +281,41 @@ class Worker:
                 self.pusher.incident(incident)
             if self.over_cap():
                 break
+        # A model error is the detection's own only if the provider answered something in
+        # this pass. Otherwise the provider is down, and that must not use up any tries.
+        answered = self.store.model_calls() > calls
+        for det, exc in model_errors:
+            log.warning("triage of detection %s failed: %s", det["detection_id"], exc)
+            self._failed(det, exc, counted=answered)
+        if model_errors and (not answered or len(model_errors) == 2):
+            raise model_errors[-1][1]
         return done
+
+    def _queue(self) -> list[dict]:
+        """The next detections to triage: oldest first, but failed ones go to the back and
+        wait before another try, so they can't hold up newer ones."""
+        failures = self.store.triage_failures()
+        pending = self.edge.query("pending", since_ms=self.triage_from(), limit=100) or []
+        now = int(time.time() * 1000)
+
+        def failed(det: dict) -> tuple[int, int]:
+            return failures.get(int(det["detection_id"]), (0, 0))
+
+        due = [d for d in pending if now - failed(d)[1] >= RETRY_WAIT_MS.get(failed(d)[0], 0)]
+        return sorted(due, key=lambda d: failed(d)[1])[:BATCH]
+
+    def _failed(self, det: dict, exc: Exception, counted: bool) -> None:
+        """Note a failed try, and set the detection aside once it has had enough of them."""
+        det_id = int(det["detection_id"])
+        if self.store.add_triage_failure(det_id, counted) < MAX_TRIES:
+            return
+        incident = set_aside(det, exc)
+        self.store.save_incident(incident)
+        self.edge.ack(det_id)
+        log.error("detection %d set aside after %d failed tries (incident %s)", det_id,
+                  MAX_TRIES, incident.id)
+        if incident.decision.notify:
+            self.pusher.incident(incident)
 
     def maybe_digest(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(self.store.tz)

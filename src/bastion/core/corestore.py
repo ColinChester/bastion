@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS spend (
 );
 CREATE INDEX IF NOT EXISTS spend_time ON spend(ts_ms);
 CREATE INDEX IF NOT EXISTS spend_incident ON spend(incident_id);
+CREATE TABLE IF NOT EXISTS triage_failures (
+    detection_id INTEGER PRIMARY KEY,
+    tries        INTEGER NOT NULL,   -- failures that were this detection's own
+    last_ms      INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -68,6 +73,8 @@ class CoreStore:
             (inc.id, inc.detection_id, inc.created_ms, inc.rule_id, inc.title, inc.domain,
              inc.decision.verdict.value, inc.decision.severity, inc.decision.confidence,
              int(inc.decision.notify), inc.cost_usd, inc.model_dump_json()))
+        self.db.execute("DELETE FROM triage_failures WHERE detection_id = ?",
+                        (inc.detection_id,))
 
     def get_incident(self, incident_id: str) -> Incident | None:
         row = self.db.execute("SELECT body FROM incidents WHERE id = ?",
@@ -93,7 +100,9 @@ class CoreStore:
         out = []
         for row in self.db.execute(q, args):
             item = dict(zip(keys, row[:-1], strict=True))
-            item["headline"] = json.loads(row[-1])["decision"]["headline"]
+            body = json.loads(row[-1])
+            item["headline"] = body["decision"]["headline"]
+            item["set_aside"] = body.get("set_aside", False)
             out.append(item)
         return out
 
@@ -102,12 +111,40 @@ class CoreStore:
             "SELECT verdict, COUNT(*) FROM incidents WHERE created_ms >= ? GROUP BY verdict",
             (since_ms,)))
 
+    def unsettled(self, since_ms: int) -> list[Incident]:
+        """Incidents with an action whose outcome is still unknown."""
+        rows = self.db.execute("SELECT body FROM incidents WHERE created_ms >= ? AND "
+                               "instr(body, '\"status\":\"unknown\"') > 0", (since_ms,))
+        return [Incident.model_validate_json(r[0]) for r in rows.fetchall()]
+
+    # ---- detections that could not be triaged -------------------------------------
+    def add_triage_failure(self, detection_id: int, counted: bool) -> int:
+        """Record a failed try. Returns how many count against the detection itself."""
+        self.db.execute(
+            "INSERT INTO triage_failures VALUES (?, ?, ?) ON CONFLICT(detection_id) DO "
+            "UPDATE SET tries = tries + excluded.tries, last_ms = excluded.last_ms",
+            (detection_id, int(counted), int(time.time() * 1000)))
+        return self.triage_failures()[detection_id][0]
+
+    def triage_failures(self) -> dict[int, tuple[int, int]]:
+        """detection id -> (tries, time of the last one)."""
+        return {d: (t, ms) for d, t, ms in self.db.execute("SELECT * FROM triage_failures")}
+
+    def retrying(self) -> int:
+        """How many detections failed recently and are waiting for another try."""
+        hour_ago = int(time.time() * 1000) - 3_600_000
+        return sum(ms >= hour_ago for _, ms in self.triage_failures().values())
+
     # ---- spend ledger -------------------------------------------------------------
     def add_spend(self, incident_id: str, model: str, input_tokens: int,
                   output_tokens: int, usd: float, ts_ms: int | None = None) -> None:
         self.db.execute("INSERT INTO spend VALUES (?, ?, ?, ?, ?, ?)",
                         (ts_ms or int(time.time() * 1000), incident_id, model,
                          input_tokens, output_tokens, usd))
+
+    def model_calls(self) -> int:
+        """Answered model calls so far."""
+        return self.db.execute("SELECT COUNT(*) FROM spend").fetchone()[0]
 
     def spend_since(self, since_ms: int) -> float:
         return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend WHERE ts_ms >= ?",

@@ -16,8 +16,9 @@ from test_core import decision_call, finding_call, standard_script
 from test_executor import ORIGIN, RP, FakeSystem, Signer
 
 from bastion.collectors import RawRecord
+from bastion.core import worker as worker_mod
 from bastion.core.corestore import CoreStore
-from bastion.core.edge import LocalEdge
+from bastion.core.edge import EdgeClient, EdgeError, LocalEdge, OutcomeUnknown
 from bastion.core.gateway import Gateway, Policy, Proposal
 from bastion.core.models import ScriptedClient
 from bastion.core.playbook import derive_args
@@ -95,7 +96,7 @@ def world(cfg, tmp_path):
 
     return {"run": run, "executor": executor, "system": system, "evil": evil, "edge": edge,
             "gateway": gateway, "gw": gw, "pushes": pushes, "settings": settings,
-            "core": core, "signer": signer}
+            "core": core, "signer": signer, "pusher": pusher}
 
 
 def test_one_event_two_detections_one_action(world):
@@ -155,6 +156,139 @@ def test_gateway_down_means_nothing_happens(world):
     assert all(r.status == "error" for r in inc.responses)
     assert world["system"].signals == [] and world["evil"].exists()
     assert world["executor"].list_actions() == []
+
+
+# ---- no answer from the gateway or the Mac (issue 54) -----------------------------------
+
+def lose_replies(world, monkeypatch, *, at="executor", arrives=True):
+    """The request is handled (or lost on the way) and then the caller times out."""
+    target, name = (world["gw"], "send") if at == "executor" else (world["gateway"], "propose")
+    real = getattr(target, name)
+    for extra in world["edge"].query("pending")[1:]:   # one incident is enough here
+        world["edge"].ack(extra["detection_id"])
+
+    def no_answer(arg):
+        if arrives:
+            real(arg)
+        if at == "executor":
+            raise OutcomeUnknown("no answer from the Mac (ReadTimeout)")
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(target, name, no_answer)
+
+
+def settle(world):
+    """The worker's next pass. Nothing is pending, so no model call is made."""
+    for d in world["edge"].query("pending"):
+        world["edge"].ack(d["detection_id"])
+    Worker(world["settings"], world["core"], world["edge"], ScriptedClient(None),
+           world["pusher"], world["gateway"]).run_once()
+    return world["core"].get_incident(world["core"].list_incidents()[0]["id"])
+
+
+@pytest.mark.parametrize("at", ["executor", "gateway"])
+def test_timeout_is_unknown_then_settles_on_what_really_happened(world, monkeypatch, at):
+    world["executor"].set_mode("on")
+    lose_replies(world, monkeypatch, at=at)
+    inc = world["run"]()
+    assert [r.status for r in inc.responses] == ["unknown", "unknown"]
+    body = world["pushes"][0].content.decode()
+    assert "didn't confirm" in body and "Nothing was" not in body and "/" not in body
+    world["pushes"].clear()
+    inc = settle(world)
+    assert [r.status for r in inc.responses] == ["executed", "executed"]
+    recorded = {a["action"]: a["id"] for a in world["executor"].list_actions()}
+    assert {r.action: r.action_id for r in inc.responses} == recorded
+    assert len(world["pushes"]) == 1
+    assert "Contained: Bastion paused" in world["pushes"][0].content.decode()
+    settle(world)                                             # settled once, never resent
+    assert len(world["pushes"]) == 1
+    assert world["system"].signals == [(4000, signal.SIGSTOP)]
+
+
+def test_timeout_on_a_request_for_approval_settles_as_waiting(world, monkeypatch):
+    lose_replies(world, monkeypatch)
+    inc = world["run"]("suspicious", 0.7)
+    assert [r.status for r in inc.responses] == ["unknown", "unknown"]
+    inc = settle(world)
+    assert [r.status for r in inc.responses] == ["pending_approval"] * 2
+    assert {r.approval_id for r in inc.responses} == {
+        a["id"] for a in world["executor"].list_approvals()}
+
+
+def test_lost_command_stays_unknown_until_it_can_no_longer_run(world, monkeypatch):
+    world["executor"].set_mode("on")
+    lose_replies(world, monkeypatch, arrives=False)
+    world["run"]()
+    assert [r.status for r in settle(world).responses] == ["unknown", "unknown"]
+    monkeypatch.setattr(worker_mod, "SETTLE_MS", -1)          # the command has expired
+    inc = settle(world)
+    assert [r.status for r in inc.responses] == ["no_record", "no_record"]
+    assert "no record" in inc.responses[0].detail
+    assert "Nothing was" not in world["pushes"][-1].content.decode()
+
+
+def test_unreachable_mac_leaves_the_outcome_unknown(world, monkeypatch):
+    lose_replies(world, monkeypatch)
+    world["run"]()
+    monkeypatch.setattr(worker_mod, "SETTLE_MS", -1)
+    monkeypatch.setattr(world["edge"], "executor", None)
+    assert [r.status for r in settle(world).responses] == ["unknown", "unknown"]
+
+
+def test_timeout_on_an_already_contained_target_settles_on_the_earlier_action(world,
+                                                                             monkeypatch):
+    world["executor"].set_mode("on")
+    first = world["gw"].propose(Proposal(
+        incident_id="earlier", detection_id=world["edge"].query("pending")[0]["detection_id"],
+        agent="sentry", action="suspend_process", verdict="malicious", confidence=0.95))
+    lose_replies(world, monkeypatch)
+    world["run"]()
+    paused = settle(world).responses[0]
+    assert (paused.status, paused.action_id) == ("executed", first["action_id"])
+
+
+def test_earlier_request_does_not_settle_a_command_that_could_still_run(world, monkeypatch):
+    world["executor"].set_mode("on")
+    asked = world["gw"].propose(Proposal(
+        incident_id="earlier", detection_id=world["edge"].query("pending")[0]["detection_id"],
+        agent="sentry", action="suspend_process", verdict="suspicious", confidence=0.7))
+    lose_replies(world, monkeypatch, arrives=False)
+    world["run"]()
+    assert settle(world).responses[0].status == "unknown"
+    monkeypatch.setattr(worker_mod, "SETTLE_MS", -1)
+    waiting = settle(world).responses[0]
+    assert (waiting.status, waiting.approval_id) == ("pending_approval", asked["approval_id"])
+
+
+def edge_answering(reply):
+    edge = EdgeClient("http://mac.test", "t" * 40)
+    edge._http = httpx.Client(base_url="http://mac.test", transport=httpx.MockTransport(reply))
+    return edge
+
+
+@pytest.mark.parametrize("failure,unknown", [
+    (httpx.ReadTimeout("slow"), True), (httpx.RemoteProtocolError("dropped"), True),
+    (httpx.ReadError("reset"), True), (httpx.Response(500, json={"error": "x"}), True),
+    (httpx.Response(200, text="not json"), True),
+    (httpx.ConnectError("refused"), False), (httpx.ConnectTimeout("no route"), False),
+    (httpx.Response(400, json={"error": "bad command signature"}), False),
+])
+def test_only_requests_that_may_have_run_are_unknown(world, failure, unknown):
+    def reply(request):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    edge = edge_answering(reply)
+    with pytest.raises(EdgeError) as err:
+        edge.exec_post("command", {})
+    assert isinstance(err.value, OutcomeUnknown) == unknown
+    world["gw"].send = lambda env: edge.exec_post("command", env)
+    r = world["gw"].propose(Proposal(
+        incident_id="i", detection_id=world["edge"].query("pending")[0]["detection_id"],
+        agent="sentry", action="suspend_process", verdict="malicious", confidence=0.95))
+    assert r["status"] == ("unknown" if unknown else "error")
 
 
 def test_policy_denies_wrong_domain_benign_and_unknown(world):

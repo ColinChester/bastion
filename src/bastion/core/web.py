@@ -82,6 +82,8 @@ def create_app(settings: Settings, store: CoreStore | None = None, edge=None,
         hb = store.get_state("heartbeat_ms")
         age = (time.time() * 1000 - int(hb)) / 1000 if hb else None
         core_status = "never ran" if age is None else ("running" if age < 900 else "stalled")
+        if retrying := store.retrying():
+            core_status += f", {retrying} retrying"
         return templates.TemplateResponse(request, "index.html", {
             "incidents": incidents, "verdict": verdict, "days": days,
             "counts": store.verdict_counts(since), "spend_month": store.spend_month(),

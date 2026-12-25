@@ -9,7 +9,8 @@ accepts commands from. For each proposal it:
 3. evaluates the Cedar policy in `policy/` to choose: automatic, needs approval, or no
 4. signs a short-lived command and sends it to the executor
 
-If the policy, the detection lookup or bastiond is unavailable, nothing is sent.
+If the policy, the detection lookup or bastiond is unavailable, nothing is sent. If a
+command was sent but not answered, the result is "unknown" and the worker looks it up later.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from bastion.core.edge import Edge, EdgeError
+from bastion.core.edge import Edge, EdgeError, OutcomeUnknown
 from bastion.core.playbook import CONTAIN_ACTIONS, FOLLOW_UP, derive_args
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,8 @@ class Gateway:
     def _send(self, action: str, args: dict, auto: bool, meta: dict) -> dict:
         try:
             return self.send(self._signed(action, args, auto, meta))
+        except OutcomeUnknown as exc:   # sent, so it may have run: never say it didn't
+            return {"status": "unknown", "detail": str(exc)}
         except EdgeError as exc:   # fail closed: nothing ran
             return {"status": "error", "detail": f"executor unreachable: {exc}"}
 
