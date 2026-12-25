@@ -20,6 +20,8 @@ detection:
       - 'bootout'
       - 'disable'
       - 'remove'
+      - 'kill '
+      - 'stop '
   kill:
     Image|endswith:
       - '/kill'

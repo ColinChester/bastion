@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 from conftest import exec_cols, norm, oq
@@ -110,16 +111,37 @@ def test_store_commands_need_root(monkeypatch, cfg):
     assert "sudo bastion status" in str(exc.value)
 
 
-def test_report_file_is_handed_back_to_sudo_user(tmp_path, monkeypatch):
-    calls = []
+@pytest.fixture
+def under_sudo(monkeypatch):
+    """Records identity switches: a real one needs root."""
+    who = ["root"]
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    monkeypatch.setattr(os, "chown", lambda p, u, g: calls.append((str(p), u, g)))
+    monkeypatch.setattr(os, "setgroups", lambda g: None)
+    monkeypatch.setattr(os, "setegid", lambda g: None)
+    monkeypatch.setattr(os, "seteuid", lambda u: who.append("root" if u == 0 else str(u)))
     monkeypatch.setenv("SUDO_UID", "501")
     monkeypatch.setenv("SUDO_GID", "20")
+    return who
+
+
+def test_report_is_written_as_the_sudo_user(tmp_path, under_sudo, monkeypatch):
+    """As root, a symlink planted at the report's path would overwrite any file (issue 60)."""
+    real, wrote_as = Path.write_text, []
+    monkeypatch.setattr(Path, "write_text",
+                        lambda p, s: (wrote_as.append(under_sudo[-1]), real(p, s))[1])
     out = tmp_path / "reports" / "fp.md"
     cli._write_user_file(out, "hello")
-    assert out.read_text() == "hello"
-    assert calls == [(str(out), 501, 20)]
+    assert out.read_text() == "hello" and wrote_as == ["501"] and under_sudo[-1] == "root"
+
+
+def test_unwritable_report_folder_is_explained(tmp_path, under_sudo, monkeypatch):
+    def denied(*_):
+        raise PermissionError(13, "Permission denied", "/root/x")
+
+    monkeypatch.setattr(Path, "write_text", denied)
+    with pytest.raises(SystemExit, match="choose a folder you own"):
+        cli._write_user_file(tmp_path / "x", "hello")
+    assert under_sudo[-1] == "root"
 
 
 # ---- daemon supervision ---------------------------------------------------------------

@@ -16,7 +16,7 @@ from bastion.collectors import RawRecord
 from bastion.core import worker as worker_mod
 from bastion.core.agents import system_prompt
 from bastion.core.corestore import CoreStore
-from bastion.core.edge import LocalEdge
+from bastion.core.edge import EdgeError, LocalEdge
 from bastion.core.graph import enforce_policy, route_domain, safe_headline, triage
 from bastion.core.models import ModelError, ModelReply, ScriptedClient, ToolCall, Usage, cost_usd
 from bastion.core.push import Pusher, digest_text
@@ -493,6 +493,40 @@ def test_cost_accounting():
     # Haiku 5.5 long-prompt tier, and unknown models priced as the most expensive
     assert cost_usd(s, "claude-haiku-5-5", Usage(200_000, 0)) == pytest.approx(0.10)
     assert cost_usd(s, "mystery-model", Usage(1_000_000, 0)) == pytest.approx(4.0)
+
+
+def test_failed_ack_does_not_skip_the_push(env, monkeypatch):
+    """The saved incident is only acknowledged on the next pass, so its push must be out."""
+    start_at_zero(env)
+    w, _ = worker(env, standard_script())
+    real = env["edge"].ack
+
+    def down(_):
+        raise EdgeError("bastiond restarting")
+
+    monkeypatch.setattr(env["edge"], "ack", down)
+    with pytest.raises(EdgeError):
+        w.run_once()
+    assert len(env["pushes"]) == 1
+    monkeypatch.setattr(env["edge"], "ack", real)
+    w.run_once()
+    assert env["edge"].query("pending") == [] and len(env["pushes"]) == 1
+
+
+def test_failed_ack_does_not_skip_the_push_of_a_detection_set_aside(env, monkeypatch):
+    start_at_zero(env)
+    w, _ = worker(env, standard_script())
+    [det] = env["edge"].query("pending")[:1]
+    env["core"].add_triage_failure(det["detection_id"], True)
+    env["core"].add_triage_failure(det["detection_id"], True)
+
+    def down(_):
+        raise EdgeError("bastiond restarting")
+
+    monkeypatch.setattr(env["edge"], "ack", down)
+    with pytest.raises(EdgeError):
+        w._failed(det, ValueError("x"), counted=True)
+    assert len(env["pushes"]) == 1
 
 
 def test_digest_counts_and_health(env):

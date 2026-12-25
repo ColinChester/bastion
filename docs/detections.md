@@ -36,7 +36,7 @@ Plus stateful analytics in `detect/engine.py`, for things a single event can't s
 - **Download piped into a shell (interactive)** (high): `curl URL | sh` typed into Terminal
   runs curl and sh as two sibling processes, and neither command line contains the pipe,
   so the Sigma rule can't see it. This fires when curl or wget and a shell or interpreter
-  that reads stdin (no script argument, or `-s`) are started by the same parent within
+  that reads stdin (no script argument, `-`, `-s` or `/dev/stdin`) are started by the same parent within
   3 seconds.
 
 ## Logsources
@@ -45,8 +45,8 @@ Plus stateful analytics in `detect/engine.py`, for things a single event can't s
 | --- | --- | --- |
 | `category: process_creation` | OCSF Process Activity (osquery `es_process_events`, Santa) | Image, CommandLine, ParentImage, ParentCommandLine, User, CurrentDirectory, TeamId, SigningId, PlatformBinary, CodesigningFlags, SantaDecision, SantaReason |
 | `category: file_event` | OCSF File System Activity (`es_process_file_events`, FSEvents) | TargetFilename, SourceFilename, Image, CommandLine, FileActivity, ActivityId (1 create, 2 open/read, 3 update, 4 delete, 5 rename) |
-| `category: persistence` *(custom)* | launchd / login-item changes from osquery | TargetFilename, PersistenceType, Label, Program, ActivityId |
-| `category: network_connection` | outbound sockets | Image, DestinationIp, DestinationPort |
+| `category: persistence` *(custom)* | launchd / login-item changes from osquery | TargetFilename, PersistenceType, Label, Program, ActivityId, SeenBefore |
+| `category: network_connection` | outbound sockets | Image, DestinationIp, DestinationPort, DestinationHostname |
 | `category: network_listen` *(custom)* | new listeners | Image, SourceIp, SourcePort |
 | `category: inventory` *(custom)* | apps, system extensions, trusted roots | InventoryKind, Action, CommonName, Sha1, Identifier, TeamId |
 | `service: unifiedlog` | `log stream` entries | Message, Image, Subsystem |
@@ -72,14 +72,14 @@ Expected on install day: *Attempt to stop or unload a security tool* fires when
 they're the script, not an attacker.
 
 After the shadow week, `sudo bastion report` lists every subject per rule. For each
-benign one, add it to that rule's `filter_*` selection. For example, if Parallels'
-updater writes a LaunchAgent:
+benign one, add it to that rule's `filter_*` selection. Name the exact file where the vendor
+installs it: a name matched anywhere in the path is one an attacker can use too (issue 57).
+For example, if Parallels' updater writes a LaunchAgent:
 
 ```yaml
   filter_known:
-    TargetFilename|contains:
-      - '/com.apple.'
-      - '/com.parallels.'   # added after shadow week review
+    TargetFilename:
+      - '/Library/LaunchAgents/com.parallels.example.plist'
 ```
 
 Then check and redeploy:

@@ -25,6 +25,15 @@ def test_reads_stdin():
     assert not _reads_stdin("python3 -m pip install x")
 
 
+def test_option_values_and_dev_stdin_are_not_scripts():
+    for cmd in ("bash -o pipefail", "bash -O extglob", "zsh +o nomatch", "bash --rcfile x",
+                "bash /dev/stdin", "python3 -W ignore", "python3 -X utf8", "sh /dev/fd/0 --yes"):
+        assert _reads_stdin(cmd), cmd
+    for cmd in ("bash -o pipefail install.sh", "python3 -O x.py", "python3 -W ignore x.py",
+                "bash x.sh /dev/stdin"):
+        assert not _reads_stdin(cmd), cmd
+
+
 def test_code_given_with_c_is_not_stdin():
     """What follows the -c code is an argument to it, not an option (issue 57)."""
     for cmd in ("bash -c 'echo hi' -", "bash -c 'echo hi' -s", "/bin/zsh -lc 'echo hi' -",

@@ -70,7 +70,8 @@ echo "You'll be asked for your password once. Approval prompts in System Setting
 run sudo -v
 # keep sudo alive for the duration of the script
 if [[ $DRY -eq 0 ]]; then
-  ( while true; do sudo -n true; sleep 50; kill -0 "$$" 2>/dev/null || exit; done ) 2>/dev/null &
+  # its output goes nowhere, or `bootstrap.sh | tail` would wait for the last sleep
+  ( while true; do sudo -n true; sleep 50; kill -0 "$$" 2>/dev/null || exit; done ) >/dev/null 2>&1 &
 fi
 
 PKG_TMP=""
@@ -80,7 +81,7 @@ trap cleanup_pkg_tmp EXIT
 # Download the latest GitHub release asset matching a regex, verify signature and
 # notarization, then install it. Falls back to a Homebrew cask if the API lookup fails.
 install_github_pkg() {
-  local repo="$1" pattern="$2" name="$3" cask="$4"
+  local repo="$1" pattern="$2" name="$3" cask="$4" team="$5"
   local url tmp sig gk
   url="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
         | grep -Eo '"browser_download_url": *"[^"]+"' | cut -d'"' -f4 \
@@ -98,6 +99,8 @@ install_github_pkg() {
     sig="$(pkgutil --check-signature "$tmp/$name.pkg" || true)"
     grep -q "signed by a developer certificate issued by Apple for distribution" <<<"$sig" \
       || die "$name package signature check failed: $sig"
+    grep -qE "^ *1\. .*\($team\)$" <<<"$sig" \
+      || die "$name package isn't signed by its own developer ($team): $sig"
     note "Signed by: $(sed -n 's/^ *1\. //p' <<<"$sig" | head -1)"
     gk="$(spctl -a -vv -t install "$tmp/$name.pkg" 2>&1 || true)"
     grep -q accepted <<<"$gk" \
@@ -119,9 +122,9 @@ else
     else run "$BREW" install --cask "$cask"; fi
   done
   if [[ -d /opt/osquery/lib/osquery.app ]]; then note "osquery already installed"
-  else install_github_pkg osquery/osquery 'osquery-[0-9.]+\.pkg$' osquery osquery; fi
+  else install_github_pkg osquery/osquery 'osquery-[0-9.]+\.pkg$' osquery osquery 3522FA9PXF; fi
   if [[ -d /Applications/Santa.app ]]; then note "Santa already installed"
-  else install_github_pkg northpolesec/santa 'santa-[0-9.]+\.pkg$' santa santa; fi
+  else install_github_pkg northpolesec/santa 'santa-[0-9.]+\.pkg$' santa santa ZMCG7MLDV9; fi
 fi
 UV="$(command -v uv || echo /opt/homebrew/bin/uv)"
 [[ -x "$UV" || $DRY -eq 1 ]] || die "uv not found (install with: brew install uv)"

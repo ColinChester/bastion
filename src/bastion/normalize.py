@@ -219,7 +219,7 @@ class Normalizer:
 
     # ---- santa --------------------------------------------------------------------
     _SANTA_PREFIX = re.compile(r"^\[(?P<ts>[^\]]+)\]\s+\w\s+santad:\s*(?P<body>.*)$")
-    _SANTA_SPLIT = re.compile(r"\|(?=[a-z_]+=)")
+    _SANTA_SPLIT = re.compile(r"\|(?=[a-z_0-9]+=)")
 
     def _santa(self, line: str) -> list[dict]:
         line = line.strip()
@@ -228,8 +228,10 @@ class Normalizer:
         m = self._SANTA_PREFIX.match(line)
         if not m:
             return []
-        fields = {}
-        for part in self._SANTA_SPLIT.split(m.group("body")):
+        # Arguments come last and are the program's own text: never read fields from them.
+        head, _, args = m.group("body").partition("|args=")
+        fields = {"args": args}
+        for part in self._SANTA_SPLIT.split(head):
             if "=" in part:
                 k, v = part.split("=", 1)
                 fields[k] = v

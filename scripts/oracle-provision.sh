@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One attempt to create the Oracle Cloud VM from its Resource Manager stack.
-# Run every 30 minutes by .github/workflows/oracle-provision.yml until it succeeds.
+# Repeated by scripts/oracle-provision-loop.sh until it succeeds.
 #
 # Writes one line to $GITHUB_OUTPUT (or stdout):
 #   result=provisioned   the VM exists (now, or already)        -> workflow stops itself
@@ -24,6 +24,8 @@ trap 'rm -f "$ERR"' EXIT
 
 finish() {  # finish RESULT DETAIL
   local detail="${2//$'\n'/ }"
+  # This text ends up in a public issue, where GitHub doesn't mask the secrets it knows.
+  detail="$(sed -E 's/ocid1\.([a-z0-9]+)\.[A-Za-z0-9._-]+/ocid1.\1.<id>/g; s/tskey-[A-Za-z0-9-]+/<key>/g; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g' <<<"$detail")"
   detail="${detail:0:300}"
   { echo "result=$1"; echo "detail=$detail"; } >> "$OUT"
   echo "result: $1 - $detail"

@@ -30,8 +30,8 @@ bastiond (root, on the Mac)                containers (OrbStack)
    Warden checks the reasoning and returns the final `WardenDecision`.
 5. **Guardrails in code.** Whatever the models said: malicious always notifies; a benign
    decision can't override an analyst's "malicious"; headlines with paths are replaced.
-6. **Record and notify.** The incident is saved, the detection acknowledged, and a push
-   sent if needed. Everything else waits for the 08:30 digest.
+6. **Record and notify.** The incident is saved, a push sent if needed, and the detection
+   acknowledged. Everything else waits for the 08:30 digest.
 
 ## Safety properties
 

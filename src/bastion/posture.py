@@ -260,7 +260,7 @@ class Posture:
                 continue
             fp = self.r.run(["ssh-keygen", "-l", "-f", str(key)]).out.strip()
             keys.append(fp or key.name)
-            if "RSA" in fp and fp.split()[0].isdigit() and int(fp.split()[0]) < 3072:
+            if fp.endswith("(RSA)") and fp.split()[0].isdigit() and int(fp.split()[0]) < 3072:
                 issues.append(f"{key.name}: RSA key shorter than 3072 bits")
             nopass = self.r.run(["ssh-keygen", "-y", "-P", "", "-f", str(key)])
             if nopass.ok:
