@@ -93,7 +93,7 @@ The repo ([ColinChester/bastion](https://github.com/ColinChester/bastion)) is on
 | `rules/` | bastiond | 15 Sigma rules in `file_event/`, `persistence/`, `process_creation/` |
 | `policy/bastion.cedar` | gateway container | Action policy |
 | `config/` | Mac | Config template, LaunchDaemon plists, osquery config and flags, Santa profile |
-| `deploy/` | Mac (OrbStack) | Dockerfile, compose file (core, web, gateway, ntfy, phoenix), env example, VM cloud-init for Phase 4 |
+| `deploy/` | Mac (OrbStack) | Dockerfile, compose files (all-in-one, AWS server, Mac-only), env examples, VM cloud-init for Phase 4 |
 | `scripts/` | Mac | `bootstrap.sh`, `setup-phase2.sh`, `setup-phase3.sh`, `test-triggers.sh`, `uninstall.sh` |
 | `tests/` | anywhere | Unit tests, recorded log fixtures, labeled events, a software passkey |
 | `docs/` | — | Phase write-ups, decisions, detections, issues log, setup checklist |

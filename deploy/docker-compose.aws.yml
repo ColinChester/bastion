@@ -1,0 +1,85 @@
+# Bastion server stack (AWS, IPv6 only). Copy this file alone to /opt/bastion/docker-compose.yml,
+# next to /opt/bastion/.env (mode 600). The repo is not placed on the server.
+#
+# Images are built on the Mac and streamed over, so there is no build section and pull_policy is
+# never for Bastion's own image. Every published port binds to loopback [::1] (Docker drops
+# 127.0.0.1 bindings on an IPv6-only network); Tailscale Serve forwards to them. The gateway and
+# Phoenix stay on the Mac and are reached over Tailscale IPv6.
+name: bastion
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-core: &core
+  image: bastion-core:${BASTION_IMAGE_TAG:-current}
+  pull_policy: never
+  env_file: .env
+  volumes:
+    - core-data:/data
+  restart: unless-stopped
+  # The container needs nothing from its own filesystem or the kernel.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+services:
+  core:
+    <<: *core
+    command: ["bastion-core", "run"]
+    depends_on: [ntfy]
+    environment:
+      BASTION_EDGE_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8765
+      BASTION_GATEWAY_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8788
+      PHOENIX_COLLECTOR_ENDPOINT: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:6006
+      BASTION_NTFY_URL: http://ntfy:80
+    # Sized for core (~128 MB) plus a second Python process when `bastion-core check` runs.
+    mem_limit: 448m
+    memswap_limit: 448m
+
+  web:
+    <<: *core
+    # Listen on IPv6 because the compose network has IPv4 turned off.
+    command: ["bastion-core", "web", "--host", "::"]
+    environment:
+      BASTION_EDGE_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8765
+      BASTION_GATEWAY_URL: http://[${BASTION_MAC_IP6:?set BASTION_MAC_IP6 to the Mac's Tailscale IPv6 address}]:8788
+      # The console never talks to a model, so it doesn't get the API key.
+      ANTHROPIC_API_KEY: ""
+    ports:
+      - "[::1]:8787:8787"
+    mem_limit: 192m
+    memswap_limit: 192m
+
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-http://localhost:8090}
+      # iOS only delivers instant pushes via Apple's servers, which ntfy reaches through
+      # ntfy.sh. It forwards a "new message" poll request, not the message content.
+      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_BEHIND_PROXY: "true"
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+    ports:
+      - "[::1]:8090:80"
+    restart: unless-stopped
+    mem_limit: 96m
+    memswap_limit: 96m
+    logging: *logging
+
+networks:
+  # The server has no IPv4 internet, so turning IPv4 off here stops lookups from hanging on it.
+  default:
+    enable_ipv4: false
+    enable_ipv6: true
+
+volumes:
+  core-data:
+  ntfy-cache:

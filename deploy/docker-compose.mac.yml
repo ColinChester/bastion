@@ -1,0 +1,27 @@
+# Mac containers once the core lives on the AWS server: only the action gateway and Phoenix.
+# Uses the same project name and phoenix-data volume as docker-compose.yml so existing traces stay.
+#
+# Do not also start docker-compose.yml's core service: running two cores analyses and pays for
+# every detection twice.
+#
+# Every published port binds to 127.0.0.1; Tailscale Serve exposes the gateway and Phoenix's
+# /v1/traces endpoint to the server only.
+name: bastion
+
+services:
+  gateway:
+    extends:
+      file: docker-compose.yml
+      service: gateway
+    # Clear the inherited profile so the gateway starts without COMPOSE_PROFILES.
+    profiles: !reset []
+    ports:
+      - "127.0.0.1:8788:8788"
+
+  phoenix:
+    extends:
+      file: docker-compose.yml
+      service: phoenix
+
+volumes:
+  phoenix-data:
