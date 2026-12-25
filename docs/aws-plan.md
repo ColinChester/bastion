@@ -83,7 +83,7 @@ can bill for sustained CPU use even during the free trial.
 1. **Containers try IPv4 first.** On a Docker network with both, `api.anthropic.com` resolves to
    IPv4 before IPv6 (tested). On a server with a private IPv4 address those attempts could hang
    until they time out. So use an **IPv6-only subnet**, where they should fail at once, and turn
-   on IPv6 for the Docker network. Gate 1 tests this.
+   IPv4 off for the Docker network. Gate 1 tests this.
 2. **Some services have no IPv6:** the GitHub API, `github.com`, `ghcr.io`, abuse.ch and
    VirusTotal. Anthropic, Tailscale, Docker Hub, Ubuntu, PyPI, ntfy.sh, NVD, OSV, CISA and Have I
    Been Pwned do. Images therefore come from the Mac or Docker Hub, and the Mac fetches Scout's
@@ -114,12 +114,12 @@ Each is a pull request with tests.
       unreachable Mac as an outage while it sleeps, stays quiet (digest included) while the Mac sleeps, and
       alerts after 15 minutes of silence without a sleep message. This is the dead-man's switch,
       moved to the front of Phase 4; NATS can carry it later.
-- [ ] **`deploy/docker-compose.aws.yml`:** core, web and ntfy only, never on the host's network;
-      an IPv6 network with outbound address translation; the Mac's Tailscale IPv6 address for the
+- [x] **`deploy/docker-compose.aws.yml`:** core, web and ntfy only, never on the host's network;
+      an IPv6-only network with outbound address translation; the Mac's Tailscale IPv6 address for the
       edge API, gateway and Phoenix, because Tailscale names may not resolve in a container;
       memory limits; logs capped at 3 files of 10 MB; no API key in the web container.
-- [ ] **Mac containers:** a setup that runs only the gateway and Phoenix. The gateway has no
-      published port today, so publish it on `127.0.0.1:8788`.
+- [x] **Mac containers** (`deploy/docker-compose.mac.yml`)**:** runs only the gateway and Phoenix,
+      with the gateway published on `127.0.0.1:8788`.
 - [ ] **Setup scripts:** a `BASTION_CORE_HOST` setting. When it names the server,
       `setup-phase2.sh`, `setup-phase3.sh` and `bastion console` use the server's address and
       update only the Mac's parts.
@@ -145,7 +145,8 @@ Each is a pull request with tests.
       only and require their tokens.
 - [ ] Phoenix has no login, so share **only** its `/v1/traces` path. Otherwise the server could
       read or delete every stored trace.
-- [ ] On the server, share the console on 443 and ntfy on 8443.
+- [ ] On the server, share the console on 443 and ntfy on 8443. Point both at `http://[::1]:…`:
+      Docker silently ignores `127.0.0.1` ports on an IPv6-only network.
 - [ ] Create an auth key: single use, pre-approved, tagged, expiring in 1 hour.
 
 ### 3. Create the server
