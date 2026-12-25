@@ -38,6 +38,7 @@ LAST_DIGEST = "last_digest_date"
 CAP_NOTICE = "cap_notice_date"
 
 BATCH = 10                     # detections handled per pass
+PAGE = 100                     # the most the edge API returns at once
 MAX_TRIES = 3                  # then a detection that keeps failing is set aside
 RETRY_WAIT_MS = {1: 60_000, 2: 20 * 60_000}   # after the 1st and 2nd failed try
 # A command expires 2 minutes after the gateway signs it. Well after that, one the Mac has
@@ -199,21 +200,28 @@ class Worker:
             return rec["action"] == r.action and rec["args"] == args
 
         real = found(next((a for a in actions if ours(a)), None),
-                     next((a for a in approvals if ours(a["command"])), None)) or found(
+                     next((a for a in approvals if ours(a["command"])), None))
+        if real:
+            return real
+        real = found(
             next((a for a in actions if same(a) and a["status"] in earlier
                   and a["ts_ms"] >= inc.created_ms - DEDUP_MS), None),
             next((a for a in approvals if expired and same(a["command"])
                   and a["status"] == "pending"), None))
         if real:
+            if real.status != "executed":
+                real.detail = f"an earlier request for the same target: {real.detail}"[:400]
             return real
+        # The lists must go back well before the incident: the two clocks can differ.
+        since = inc.created_ms - DEDUP_MS
         if (not expired
                 or any(ours(a["command"]) for a in approvals)       # approved, being run
-                or not _reaches_back(actions, "ts_ms", 200, inc.created_ms)
-                or not _reaches_back(approvals, "created_ms", 50, inc.created_ms)):
+                or not _reaches_back(actions, "ts_ms", 200, since)
+                or not _reaches_back(approvals, "created_ms", 50, since)):
             return r
         return r.model_copy(update={
             "status": "no_record", "detail": "no answer came back, and the Mac has no record "
-                                             "of this action"})
+                                             "that it ran"})
 
     def triage_from(self) -> int:
         """Detections older than the core's first start are history, not work."""
@@ -295,13 +303,18 @@ class Worker:
         """The next detections to triage: oldest first, but failed ones go to the back and
         wait before another try, so they can't hold up newer ones."""
         failures = self.store.triage_failures()
-        pending = self.edge.query("pending", since_ms=self.triage_from(), limit=100) or []
-        now = int(time.time() * 1000)
+        since, now = self.triage_from(), int(time.time() * 1000)
 
         def failed(det: dict) -> tuple[int, int]:
             return failures.get(int(det["detection_id"]), (0, 0))
 
-        due = [d for d in pending if now - failed(d)[1] >= RETRY_WAIT_MS.get(failed(d)[0], 0)]
+        while True:
+            pending = self.edge.query("pending", since_ms=since, limit=PAGE) or []
+            due = [d for d in pending
+                   if now - failed(d)[1] >= RETRY_WAIT_MS.get(failed(d)[0], 0)]
+            if due or len(pending) < PAGE:
+                break
+            since = max(d["time_ms"] for d in pending) + 1   # all waiting: look past them
         return sorted(due, key=lambda d: failed(d)[1])[:BATCH]
 
     def _failed(self, det: dict, exc: Exception, counted: bool) -> None:

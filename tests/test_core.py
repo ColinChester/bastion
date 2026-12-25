@@ -233,6 +233,31 @@ def test_many_failing_detections_do_not_starve_a_new_one(env):
     assert w.run_once() == 1 and set(by_detection(env)) == {500}
 
 
+def test_a_full_page_of_waiting_detections_does_not_hide_a_new_one(env):
+    start_at_zero(env)
+    seed(env, 104, 1000)
+    env["store"].db.execute("UPDATE detections SET time_ms = id")
+    for d in env["edge"].query("pending", limit=100):
+        env["core"].add_triage_failure(d["detection_id"], counted=True)
+    w, _ = worker(env, standard_script())
+    assert w.run_once() == 5
+
+
+def test_outage_that_starts_mid_pass_recovers(env, no_wait):
+    start_at_zero(env)
+    seed(env, 3)
+    w, _ = worker(env, failing_on([400, 401, 402], ModelError("APIConnectionError")))
+    with pytest.raises(ModelError):
+        w.run_once()                             # the first is triaged, then it goes down
+    w, _ = worker(env, failing_on([300, 400, 401, 402], ModelError("APIConnectionError")))
+    for _ in range(5):
+        with pytest.raises(ModelError):
+            w.run_once()                         # still down: these use up no tries
+    assert set(by_detection(env)) == {300}
+    w, _ = worker(env, standard_script())
+    assert w.run_once() == 3 and not any(i.set_aside for i in by_detection(env).values())
+
+
 def test_failed_detection_waits_before_its_next_try(env):
     start_at_zero(env)
     w, model = worker(env, failing_on([300]))

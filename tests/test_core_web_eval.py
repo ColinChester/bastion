@@ -73,6 +73,7 @@ def test_console_shows_failing_and_set_aside_detections(cfg, tmp_path):
     core.save_incident(inc)
     home = client.get("/").text
     assert "Not analysed: Gatekeeper Disabled" in home and "retrying" not in home
+    assert "<b>1</b>\n    <span class=\"muted\">to review" in home
     page = client.get(f"/incident/{inc.id}").text
     assert "no one: analysis kept failing" in page and "spctl --master-disable" in page
     assert XSS not in page

@@ -74,10 +74,12 @@ def response_line(inc: Incident) -> str:
     done = [r for r in inc.responses if r.status == "executed"]
     waiting = [r for r in inc.responses if r.status == "pending_approval"]
     shadow = [r for r in inc.responses if r.status == "shadow"]
+    reverted = [r for r in inc.responses if r.status in ("undone", "deleted")]
     unsure = [r for r in inc.responses if r.status in ("unknown", "no_record")]
     if unsure:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in unsure)
-        rest = [r for r in inc.responses if r not in unsure]
+        rest = [r for r in inc.responses
+                if r.status in ("executed", "pending_approval", "shadow", "undone", "deleted")]
         first = response_line(inc.model_copy(update={"responses": rest})) + " " if rest else ""
         if any(r.status == "unknown" for r in unsure):
             return (f"{first}The Mac didn't confirm whether Bastion {what}. The incident page "
@@ -91,6 +93,9 @@ def response_line(inc: Incident) -> str:
     if shadow:
         what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in shadow)
         return f"Shadow mode: Bastion would have {what}. Nothing was changed."
+    if reverted:
+        what = " and ".join(_ACTION_WORDS.get(r.action, r.action) for r in reverted)
+        return f"Bastion {what}. That has since been undone or deleted in the console."
     return "Nothing was blocked or changed. Open the incident page for details."
 
 
@@ -102,13 +107,12 @@ def digest_text(store: CoreStore, status: dict | None, settings: Settings,
     counts = store.verdict_counts(since)
     total = sum(counts.values())
     lines = []
-    incidents = store.list_incidents(since)
-    aside = sum(i["set_aside"] for i in incidents)
+    aside = store.set_aside_count(since)
     if total:
         order = ("malicious", "suspicious", "inconclusive", "benign")
         lines.append(f"{total} detections triaged: "
                      + ", ".join(f"{counts[v]} {v}" for v in order if counts.get(v)))
-        flagged = [i for i in incidents
+        flagged = [i for i in store.list_incidents(since)
                    if i["verdict"] in ("malicious", "suspicious")]
         for i in flagged[:5]:
             lines.append(f"• {i['headline']}")

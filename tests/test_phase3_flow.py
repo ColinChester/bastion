@@ -22,7 +22,8 @@ from bastion.core.edge import EdgeClient, EdgeError, LocalEdge, OutcomeUnknown
 from bastion.core.gateway import Gateway, Policy, Proposal
 from bastion.core.models import ScriptedClient
 from bastion.core.playbook import derive_args
-from bastion.core.push import Pusher
+from bastion.core.push import Pusher, response_line
+from bastion.core.schemas import ActionResponse
 from bastion.core.settings import Settings
 from bastion.core.web import create_app
 from bastion.core.worker import Worker
@@ -259,6 +260,34 @@ def test_earlier_request_does_not_settle_a_command_that_could_still_run(world, m
     monkeypatch.setattr(worker_mod, "SETTLE_MS", -1)
     waiting = settle(world).responses[0]
     assert (waiting.status, waiting.approval_id) == ("pending_approval", asked["approval_id"])
+    assert waiting.detail.startswith("an earlier request")   # says it isn't this one
+
+
+def test_no_record_needs_records_that_reach_back_far_enough(world, monkeypatch):
+    """The Mac's clock can be a little behind, so the oldest record must be well before."""
+    lose_replies(world, monkeypatch, arrives=False)
+    created = world["run"]().created_ms
+    monkeypatch.setattr(worker_mod, "SETTLE_MS", -1)
+    other = {"action": "x", "args": {}, "incident_id": "", "id": "a", "status": "executed"}
+    for age, status in ((50_000, "unknown"), (11 * 60_000, "no_record")):
+        full = [{**other, "ts_ms": created - age}] * 200
+        monkeypatch.setattr(world["edge"], "exec_get",
+                            lambda op, full=full, **_: full if op == "actions" else [])
+        assert settle(world).responses[0].status == status
+
+
+def test_push_wording_when_some_outcomes_are_unknown(world):
+    inc = world["run"]()
+
+    def line(*pairs):
+        inc.responses = [ActionResponse(action=a, status=s) for a, s in pairs]
+        return response_line(inc)
+
+    pause, move = "suspend_process", "quarantine_file"
+    assert "Nothing was" not in line((pause, "error"), (move, "unknown"))
+    both = line((pause, "executed"), (move, "unknown"))
+    assert "Contained: Bastion paused" in both and "didn't confirm" in both
+    assert "Nothing was" not in line((pause, "undone"))   # contained, then undone by hand
 
 
 def edge_answering(reply):

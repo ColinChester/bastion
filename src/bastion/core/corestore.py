@@ -102,9 +102,14 @@ class CoreStore:
             item = dict(zip(keys, row[:-1], strict=True))
             body = json.loads(row[-1])
             item["headline"] = body["decision"]["headline"]
-            item["set_aside"] = body.get("set_aside", False)
             out.append(item)
         return out
+
+    def set_aside_count(self, since_ms: int) -> int:
+        """Incidents saved without an analysis, which a person has to look at."""
+        return self.db.execute(
+            "SELECT COUNT(*) FROM incidents WHERE created_ms >= ? "
+            "AND json_extract(body, '$.set_aside')", (since_ms,)).fetchone()[0]
 
     def verdict_counts(self, since_ms: int) -> dict[str, int]:
         return dict(self.db.execute(
