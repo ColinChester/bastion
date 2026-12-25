@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 61 | 2026-12-25 | Agents, Push, Detection | A rejected API key stopped all analysis for three weeks without a push or a digest; new Claude Code, Antigravity and T3 Code versions filled the queue | fixed |
 | 60 | 2026-12-25 | Collection, Detection, CLI, Core, Install | Full review: a long argument could stall bastiond, some secrets weren't redacted, arguments could fake Santa fields, reports followed symlinks as root, a failed ack lost the push, five missed command forms | fixed |
 | 59 | 2026-12-25 | Actions, Push | A confident verdict could move an installed program without asking; an inconclusive finding on a high rule never alerted; the push hid a waiting approval | fixed |
 | 58 | 2026-12-25 | Collection, Push | The log line after an oversized one could be dropped; live push always said "shadow mode, nothing was blocked" | fixed |
@@ -71,6 +72,26 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 61. Analysis stopped for three weeks and nothing said so
+
+**Symptom.** The last incident was from Dec 4 and the last digest from Dec 5. On Dec 25, 513
+detections were waiting, and the core's log repeated `401 invalid x-api-key` every 10 minutes.
+Sensors and detections had kept working.
+
+**Cause.** The Anthropic API key was no longer accepted. A model error made the loop skip the
+digest, and nothing else reported it. A missing digest looks like a quiet day. About half of
+the queue was three developer tools: Claude Code now runs from `versions/bundles/…` and also
+reads the item "Claude Code", Antigravity's CLI reads its own test item, and T3 Code keeps tools
+in `~/.t3`.
+
+**Fix.** After 8 failed passes in a row (about 45 minutes) a push names the reason, once a day.
+The digest goes out even when triage fails, and leads with it. The three tools have exact
+exceptions. The waiting detections were grouped and read by hand: all were known software.
+
+Tests: `test_push_and_digest_say_when_analysis_has_stopped`,
+`test_digest_is_sent_while_triage_is_failing`,
+`test_newer_claude_code_and_antigravity_keychain_reads`.
 
 ## 60. Fixes from a review of the whole repo
 
