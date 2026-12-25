@@ -63,7 +63,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   ntfy:
-    image: binwiederhier/ntfy:v2.11.0
+    image: binwiederhier/ntfy:v2.39.0
     command: serve
     environment:
       NTFY_BASE_URL: ${NTFY_BASE_URL:-http://localhost:8090}
@@ -80,7 +80,7 @@ services:
 
   phoenix:
     # Traces include telemetry from the Mac, so they stay in this local container.
-    image: arizephoenix/phoenix:version-21.0.0   # a new version once turned login on (issue 39)
+    image: arizephoenix/phoenix:version-23.2.0   # a new version once turned login on (issue 39)
     environment:
       PHOENIX_WORKING_DIR: /mnt/data
       # Phoenix turns login on by default when it listens on 0.0.0.0, which it must inside
