@@ -23,7 +23,9 @@ detection:
   filter_platform:
     PlatformBinary: 1
   filter_homebrew:
-    ParentImage|contains: '/Homebrew/'
+    ParentImage|startswith:    # Homebrew's install locations (issue 52)
+      - '/opt/homebrew/'
+      - '/usr/local/Homebrew/'
   condition: selection and not 1 of filter_*
 falsepositives:
   - Installers and build tools that unpack helpers into /tmp
