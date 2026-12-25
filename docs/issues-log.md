@@ -9,6 +9,8 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 64 | 2026-12-25 | Agents | Phoenix's page, which shows the Mac's traces, loaded an analytics image and fonts from outside | fixed |
+| 63 | 2026-12-25 | Install | Docker silently ignored `127.0.0.1` ports on an IPv6-only network | fixed |
 | 62 | 2026-12-25 | Console, Install | `bastion console` opened T3 Code: both apps served on the Mac's Tailscale port 443 | fixed |
 | 61 | 2026-12-25 | Agents, Push, Detection | A rejected API key stopped all analysis for three weeks without a push or a digest; new Claude Code, Antigravity and T3 Code versions filled the queue | fixed |
 | 60 | 2026-12-25 | Collection, Detection, CLI, Core, Install | Full review: a long argument could stall bastiond, some secrets weren't redacted, arguments could fake Santa fields, reports followed symlinks as root, a failed ack lost the push, five missed command forms | fixed |
@@ -73,6 +75,29 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 64. Phoenix's page loaded things from outside
+
+**Symptom.** Found while testing the update to Phoenix 23.2.0: its page adds an analytics
+script from `static.reo.dev`. Version 21 already loaded an image from `static.scarf.sh`, and
+both load Google's fonts. The page shows traces that contain telemetry from the Mac.
+
+**Cause.** Phoenix turns telemetry on by default.
+
+**Fix.** `PHOENIX_TELEMETRY_ENABLED` and `PHOENIX_ALLOW_EXTERNAL_RESOURCES` are `false` in the
+compose file. With both, the page loads nothing from outside (compared in test containers).
+Login stays off in 23.2.0 (issue 39), and the old traces survive the update. Neither the new
+Phoenix nor ntfy 2.39.0 can go back to the old version on the same volume.
+
+## 63. Ports on an IPv6-only Docker network
+
+**Symptom.** With the server's compose file, the console and ntfy didn't answer on
+`127.0.0.1`, and Docker reported no error.
+
+**Cause.** Docker ignores IPv4 port bindings when a network has IPv4 turned off.
+
+**Fix.** `deploy/docker-compose.aws.yml` publishes on `[::1]`. Tailscale Serve accepts that
+address as a target.
 
 ## 62. The console's address opened another app
 
