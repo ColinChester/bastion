@@ -1,0 +1,290 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Bastion server on AWS (us-east-2) - IPv6-only, outbound-only, Tailscale SSH.
+
+# UserData mechanism (single source of truth):
+#   deploy/aws/cloud-init.yaml is larger than CloudFormation's 4,096-byte parameter
+#   limit, so scripts/create-aws.sh embeds it directly into the template's Fn::Sub
+#   variable map at deploy time (replacing the quoted __CLOUD_INIT_CONFIG__ token with its JSON
+#   string). Values in Fn::Sub's map are not substituted again, so ${distro_codename}
+#   and ${authkey_file} survive intact. TailscaleAuthKey stays a NoEcho parameter.
+#   At boot:
+#     - part 1 (cloud-boothook): writes TailscaleAuthKey to /run/bastion-tailscale-authkey
+#       (mode 0600, tmpfs) once on first boot.
+#     - part 2 (cloud-config): deploy/aws/cloud-init.yaml verbatim, which installs
+#       everything, runs tailscale up --auth-key=file:..., and deletes the key file.
+#   The auth key stays readable in EC2 instance metadata as part of user data, so use
+#   a single-use, pre-approved, tagged key expiring in 1 hour and revoke it once the
+#   server appears in Tailscale.
+#
+# Important update behaviors:
+#   - AmiId is resolved once from Canonical's public SSM parameter and passed as a
+#     plain EC2 image ID (not AWS::SSM::Parameter::Value). CloudFormation re-resolves
+#     SSM parameter types on every stack update, which would silently replace the
+#     running server whenever Canonical publishes a newer Ubuntu image.
+#   - Changing UserData on AWS::EC2::Instance stops and starts the instance (Update
+#     requires: Some interruptions) and does NOT re-run cloud-init on an existing
+#     server. To apply new cloud-init settings, update them over Tailscale SSH or
+#     explicitly replace the instance.
+#   - Instance and NetworkInterface use DeletionPolicy/UpdateReplacePolicy: Retain.
+#     Deleting the stack leaves both behind; you must terminate the instance and
+#     delete the interface by hand, and deleting the VPC, subnet, and security group
+#     will fail until they are removed.
+#
+# Deploy (us-east-2):
+#   ./scripts/create-aws.sh --dry-run   # local render and size check, no AWS calls
+#   ./scripts/create-aws.sh             # validates and creates stack "bastion"
+
+Parameters:
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      Ubuntu 24.04 arm64 AMI ID resolved once from
+      /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id.
+      Passed as a concrete ID so later stack updates do not replace the server.
+
+  TailscaleAuthKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+    AllowedPattern: "^tskey-auth-[A-Za-z0-9-]+$"
+    ConstraintDescription: Must be a Tailscale auth key starting with tskey-auth-.
+    Description: Single-use, pre-approved, tagged Tailscale auth key (expires in 1 h).
+
+  BudgetAlertEmail:
+    Type: String
+    NoEcho: true
+    Default: ""
+    AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    ConstraintDescription: Leave empty to disable the $5 monthly budget, or enter a valid email.
+    Description: Email address for $5 monthly AWS Budget alerts. Leave empty to skip.
+
+Conditions:
+  EnableBudget: !Not [!Equals [!Ref BudgetAlertEmail, ""]]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      # AWS requires an IPv4 CIDR on every VPC; no IPv4 subnet or route uses it.
+      CidrBlock: 10.0.0.0/28
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: bastion-vpc
+        - Key: Project
+          Value: bastion
+
+  VpcIpv6Cidr:
+    Type: AWS::EC2::VPCCidrBlock
+    Properties:
+      VpcId: !Ref Vpc
+      AmazonProvidedIpv6CidrBlock: true
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    DependsOn: VpcIpv6Cidr
+    Properties:
+      VpcId: !Ref Vpc
+      Ipv6Native: true
+      EnableDns64: false
+      AssignIpv6AddressOnCreation: true
+      Ipv6CidrBlock: !Select
+        - 0
+        - !Cidr
+          - !Select [0, !GetAtt Vpc.Ipv6CidrBlocks]
+          - 1
+          - 64
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: resource-name
+        EnableResourceNameDnsAAAARecord: true
+        EnableResourceNameDnsARecord: false
+      Tags:
+        - Key: Name
+          Value: bastion-subnet
+        - Key: Project
+          Value: bastion
+
+  # EgressOnlyInternetGateway does not support Tags in CloudFormation.
+  EgressOnlyGateway:
+    Type: AWS::EC2::EgressOnlyInternetGateway
+    Properties:
+      VpcId: !Ref Vpc
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: bastion-rt
+        - Key: Project
+          Value: bastion
+
+  DefaultIpv6Route:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationIpv6CidrBlock: "::/0"
+      EgressOnlyInternetGatewayId: !Ref EgressOnlyGateway
+
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Bastion server - no inbound, outbound IPv6 only.
+      VpcId: !Ref Vpc
+      # Setting SecurityGroupEgress replaces the default IPv4 0.0.0.0/0 rule.
+      # Allowing all IPv6 egress covers Tailscale (UDP direct and STUN, TCP 443 DERP),
+      # NTP, apt, Docker Hub, Anthropic, and ntfy.
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIpv6: "::/0"
+          Description: Outbound IPv6 only
+      Tags:
+        - Key: Name
+          Value: bastion-sg
+        - Key: Project
+          Value: bastion
+
+  # Separate ENI so PrimaryIpv6Address can be exported in Outputs.
+  # Retained on stack deletion; delete it by hand after terminating the instance
+  # so the VPC, subnet, and security group can be removed.
+  NetworkInterface:
+    Type: AWS::EC2::NetworkInterface
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Primary IPv6-only interface for bastion-vm
+      SubnetId: !Ref Subnet
+      GroupSet:
+        - !Ref SecurityGroup
+      Ipv6AddressCount: 1
+      EnablePrimaryIpv6: true
+      Tags:
+        - Key: Name
+          Value: bastion-eni
+        - Key: Project
+          Value: bastion
+
+  # Retained on stack deletion; disable termination protection and terminate it
+  # by hand before deleting the VPC stack resources.
+  Instance:
+    Type: AWS::EC2::Instance
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t4g.small
+      # Standard avoids unlimited-mode burst charges even during the free trial.
+      CreditSpecification:
+        CPUCredits: standard
+      DisableApiTermination: true
+      NetworkInterfaces:
+        - NetworkInterfaceId: !Ref NetworkInterface
+          DeviceIndex: "0"
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpProtocolIpv6: enabled
+        HttpPutResponseHopLimit: 1
+        InstanceMetadataTags: disabled
+      # Ubuntu 24.04 AMIs map the root volume at /dev/sda1 (shown as nvme0n1p1 in Linux).
+      # Baseline 3000 IOPS / 125 MB/s gp3 avoids extra provisioned performance charges.
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 12
+            Iops: 3000
+            Throughput: 125
+            Encrypted: true
+            DeleteOnTermination: false
+      UserData:
+        Fn::Base64:
+          Fn::Sub:
+            - |
+              Content-Type: multipart/mixed; boundary="BASTION-USERDATA-BOUNDARY"
+              MIME-Version: 1.0
+
+              --BASTION-USERDATA-BOUNDARY
+              Content-Type: text/cloud-boothook; charset="utf-8"
+              MIME-Version: 1.0
+              Content-Disposition: attachment; filename="tailscale-key.sh"
+
+              #!/bin/sh
+              set -eu
+              stamp=/var/lib/cloud/instance/sem/bastion_ts_key
+              [ -e "$stamp" ] && exit 0
+              umask 077
+              cat <<'EOF' > /run/bastion-tailscale-authkey
+              ${TailscaleAuthKey}
+              EOF
+              chmod 600 /run/bastion-tailscale-authkey
+              mkdir -p "$(dirname "$stamp")"
+              touch "$stamp"
+
+              --BASTION-USERDATA-BOUNDARY
+              Content-Type: text/cloud-config; charset="utf-8"
+              MIME-Version: 1.0
+              Content-Disposition: attachment; filename="cloud-init.yaml"
+
+              ${CloudInitConfig}
+
+              --BASTION-USERDATA-BOUNDARY--
+            - CloudInitConfig: "__CLOUD_INIT_CONFIG__"
+      Tags:
+        - Key: Name
+          Value: bastion-vm
+        - Key: Project
+          Value: bastion
+
+  # AWS Budgets is global but deployable from CloudFormation in us-east-2.
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Condition: EnableBudget
+    Properties:
+      Budget:
+        BudgetName: bastion-monthly-cost
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: 5
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetAlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetAlertEmail
+
+Outputs:
+  InstanceId:
+    Description: EC2 instance ID of bastion-vm.
+    Value: !Ref Instance
+
+  Ipv6Address:
+    Description: Primary IPv6 address of bastion-vm.
+    Value: !GetAtt NetworkInterface.PrimaryIpv6Address
+
+  # AWS::EC2::Instance does not expose inline root EBS volume IDs via Fn::GetAtt.
+  # After deploy, fetch it with:
+  #   aws ec2 describe-volumes --region us-east-2 \
+  #     --filters Name=attachment.instance-id,Values=<InstanceId> \
+  #     --query 'Volumes[0].VolumeId' --output text

@@ -1,0 +1,175 @@
+#cloud-config
+# Bastion VM first-boot setup (AWS EC2, us-east-2, Ubuntu 24.04 arm64, IPv6-only).
+# Embedded into deploy/aws/bastion.yaml by scripts/create-aws.sh as the
+# text/cloud-config part of a multipart user-data archive. The template writes the
+# one-time Tailscale auth key to /run/bastion-tailscale-authkey (mode 0600, tmpfs)
+# before runcmd executes.
+#
+# Note: EC2 keeps user data readable in instance metadata for the lifetime of the
+# instance, so use a single-use, pre-approved, tagged key expiring in 1 hour and
+# revoke it as soon as the host joins Tailscale.
+#
+# Docker packages: Ubuntu 24.04 noble-updates/noble-security provides docker.io
+# 29.1.3 and docker-compose-v2 2.40.3, both newer than the Docker 28 / Compose
+# 2.33 minimum required for enable_ipv4: false networks. Using Ubuntu's packages
+# avoids trusting an extra apt repository and keeps unattended-upgrades on patch
+# updates only (live-restore does not support major Docker upgrades).
+
+hostname: bastion-vm
+manage_etc_hosts: true
+
+apt:
+  # Regional EC2 arm64 mirror (IPv6 confirmed). Avoids waiting on IPv4 or remote mirrors.
+  primary:
+    - arches: [arm64]
+      uri: http://us-east-2.ec2.ports.ubuntu.com/ubuntu-ports/
+  security:
+    - arches: [arm64]
+      uri: http://us-east-2.ec2.ports.ubuntu.com/ubuntu-ports/
+
+package_update: true
+package_upgrade: true
+packages:
+  - unattended-upgrades
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+  - jq
+
+write_files:
+  - path: /etc/apt/apt.conf.d/99force-ipv6
+    permissions: "0644"
+    content: |
+      # This subnet has no IPv4 route, so do not stall on IPv4 connects.
+      Acquire::ForceIPv6 "true";
+
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+  - path: /etc/apt/apt.conf.d/52bastion-unattended-upgrades
+    permissions: "0644"
+    content: |
+      // Ubuntu security updates (including docker.io) come from 50unattended-upgrades.
+      // Add Tailscale's signed repo so tailscaled also gets security fixes automatically.
+      Unattended-Upgrade::Origins-Pattern {
+        "origin=Tailscale,codename=${distro_codename},label=Tailscale";
+      };
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+
+  - path: /etc/systemd/journald.conf.d/size.conf
+    permissions: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=200M
+
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "10m",
+          "max-file": "3"
+        },
+        "live-restore": true
+      }
+
+  - path: /etc/sysctl.d/90-bastion.conf
+    permissions: "0644"
+    content: |
+      vm.swappiness=10
+      # Required for Docker IPv6 routing; accept_ra=2 keeps the EC2 default route.
+      net.ipv6.conf.all.forwarding=1
+      net.ipv6.conf.default.forwarding=1
+      net.ipv6.conf.all.accept_ra=2
+      net.ipv6.conf.default.accept_ra=2
+
+  - path: /usr/local/sbin/bastion-bootstrap.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      authkey_file=/run/bastion-tailscale-authkey
+      cleanup() {
+        rm -f "$authkey_file"
+      }
+      trap cleanup EXIT
+
+      # 1 GB swap file (idempotent).
+      if ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
+        if [ ! -f /swapfile ]; then
+          fallocate -l 1G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=1024
+          chmod 600 /swapfile
+          mkswap /swapfile
+        fi
+        swapon /swapfile
+      fi
+      if ! grep -q '^/swapfile ' /etc/fstab; then
+        echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      fi
+
+      # Apply sysctl and journald limits.
+      sysctl --system
+      systemctl restart systemd-journald
+
+      # Ensure Docker picks up daemon.json and allow ubuntu to deploy without root.
+      systemctl enable --now docker
+      systemctl restart docker
+      usermod -aG docker ubuntu
+      install -d -m 0700 -o ubuntu -g ubuntu /opt/bastion
+
+      # Verify Ubuntu's docker.io / docker-compose-v2 support enable_ipv4: false.
+      docker version --format '{{.Server.Version}}'
+      docker compose version --short
+
+      # Install Tailscale from its signed apt repo (no pipe-to-shell).
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL --proto '=https' --tlsv1.2 \
+        https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg \
+        -o /etc/apt/keyrings/tailscale.gpg
+      chmod 0644 /etc/apt/keyrings/tailscale.gpg
+      echo 'deb [signed-by=/etc/apt/keyrings/tailscale.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' \
+        > /etc/apt/sources.list.d/tailscale.list
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tailscale
+      systemctl enable --now tailscaled
+
+      # Authenticate with the one-time key from tmpfs so it never hits the process list.
+      if [ ! -s "$authkey_file" ]; then
+        echo "missing Tailscale auth key file: $authkey_file" >&2
+        exit 1
+      fi
+      # Disable MagicDNS so containers on the IPv6-only Docker network do not inherit
+      # 100.100.100.100 (IPv4) in /etc/resolv.conf; the server needs no tailnet names.
+      tailscale up \
+        --auth-key="file:${authkey_file}" \
+        --ssh \
+        --accept-dns=false \
+        --hostname=bastion-vm \
+        --advertise-tags=tag:bastion-vm
+      rm -f "$authkey_file"
+
+      # Confirm Tailscale is up before marking bootstrap ready.
+      # Leave sshd enabled: the security group has no inbound rules and no key pair
+      # is attached, so it stays unreachable while keeping EC2 Instance Connect
+      # Endpoint recovery available if Tailscale fails later.
+      ts_state="$(tailscale status --json | jq -r '.BackendState')"
+      if [ "$ts_state" != "Running" ]; then
+        echo "tailscale BackendState is '$ts_state'" >&2
+        exit 1
+      fi
+
+      date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/bastion-ready
+      echo "bastion-vm ready" > /etc/motd
+
+runcmd:
+  - /usr/local/sbin/bastion-bootstrap.sh
