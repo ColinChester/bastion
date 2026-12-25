@@ -9,6 +9,7 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 55 | 2026-12-25 | Core | Lost pushes on ntfy outage, re-asked denied deletes, hidden state DB errors, short gateway token fallback, follow-up limit, bad edge JSON, digest label and tool text | fixed |
 | 54 | 2026-12-25 | Actions | A containment that timed out was reported as "nothing was done" | fixed |
 | 53 | 2026-12-25 | Agents | One detection that always failed blocked every newer one | fixed |
 | 52 | 2026-12-25 | Detection | The credential rule and two others trusted a program by part of its path, wherever it was | fixed |
@@ -65,6 +66,52 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 55. Core reliability fixes from code audit
+
+**Symptom.** Eight issues found in the core container and its gateway/edge boundaries:
+- If ntfy was down, incident pushes were dropped, and that day's digest and spending-cap notice
+  were marked sent and skipped.
+- If a detection repeated within 10 minutes after a permanent delete approval was denied, the
+  gateway asked for deletion again.
+- `CoreStore.set_state` swallowed `sqlite3.Error`, hiding failures to save `triage_from_ms`,
+  `last_digest_date` or `cap_notice_date`.
+- `Worker.__init__` fell back to constructing a `GatewayClient` even when `core/cli.py`
+  rejected a short gateway token, letting a short token bypass the check.
+- `Gateway.follow_up` scanned only the newest 200 actions, so older contained items could not
+  be sent for deletion from the console.
+- `EdgeClient.query` did not catch bad JSON, non-object JSON or missing `"result"`.
+- The daily digest labeled rolling 24-hour spend `"today"`.
+- `get_process_activity` promised file events and outbound sockets, which are not indexed
+  under `pid`.
+
+**Cause.** Push return values were ignored and daily markers written before sending;
+`Gateway.propose` ran `follow_up` even on `duplicate: True` executor responses;
+`set_state` wrapped its execute in `contextlib.suppress(sqlite3.Error)`; the unused fallback
+in `Worker.__init__` omitted the 32-character check and `_gateway` treated short tokens as
+observe-only; `follow_up` used `list_actions(limit=200)` with no lookup by id; `query` lacked
+the JSON checks `_exec` already had; and the digest label and tool description drifted from
+the implementation.
+
+**Fix.** Added a `pending_pushes` table and retry with backoff in `Worker` (paused during an
+outage so triage isn't stalled, keyed by incident id so settled updates replace unsent pushes
+without duplicates), and wrote `last_digest_date` / `cap_notice_date` only after a successful
+send (or when ntfy is disabled). Skipped `follow_up` on duplicate executor replies. Removed
+the error suppression in `CoreStore.set_state` (guarding only the loop's heartbeat write).
+Removed the `GatewayClient` fallback in `Worker.__init__` and made `core/cli.py:_gateway`
+exit when a non-empty gateway token is shorter than 32 characters (leaving an empty token as
+observe-only because compose sets `BASTION_GATEWAY_URL`). Added `Executor.get_action` and
+the `exec/action` edge query and used it in `Gateway.follow_up`. Validated JSON replies in
+`EdgeClient.query`. Changed the digest spend label to `"in the last 24 h"` and corrected the
+`get_process_activity` description.
+
+Test: `test_failed_incident_push_is_retried_without_duplicates`,
+`test_failed_cap_notice_and_digest_are_retried`, `test_set_state_surfaces_database_errors`,
+`test_short_gateway_token_refused_and_no_worker_fallback`,
+`test_edge_client_query_handles_bad_json`, `test_digest_labels_rolling_24h_spend`,
+`test_process_activity_description_matches_what_it_returns`,
+`test_repeated_detection_does_not_re_ask_denied_delete`,
+`test_follow_up_finds_older_action_past_limit_200`.
 
 ## 54. A containment that timed out was reported as "nothing was done"
 

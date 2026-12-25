@@ -285,6 +285,7 @@ EXEC_POST = {
 EXEC_GET = {
     "status": lambda ex, q: ex.status(),
     "actions": lambda ex, q: ex.list_actions(int(q.get("limit", 50))),
+    "action": lambda ex, q: ex.get_action(str(q["action_id"])),
     "approvals": lambda ex, q: ex.list_approvals(q.get("status") or None),
 }
 

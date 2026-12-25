@@ -24,8 +24,11 @@ def _model():
 
 def _gateway(s: Settings):
     """The action gateway client, or None while Phase 3 isn't set up (observe-only)."""
-    if not (s.gateway_url and len(s.gateway_token) >= 32):
+    if not s.gateway_token:
         return None
+    if not s.gateway_url or len(s.gateway_token) < 32:
+        sys.exit("BASTION_GATEWAY_URL and a BASTION_GATEWAY_TOKEN of at least "
+                 "32 characters are required (run scripts/setup-phase3.sh).")
     from bastion.core.worker import GatewayClient
 
     return GatewayClient(s.gateway_url, s.gateway_token)

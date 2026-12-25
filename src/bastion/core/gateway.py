@@ -140,7 +140,8 @@ class Gateway:
         result = self._send(p.action, args, decision == "auto", meta)
         out = {**base, **result}
         # After an automatic containment, offer the permanent step for approval.
-        if result.get("status") == "executed" and p.action in FOLLOW_UP:
+        if result.get("status") == "executed" and not result.get("duplicate") \
+                and p.action in FOLLOW_UP:
             follow = self.follow_up(FollowUp(action_id=result["action_id"],
                                              reason=f"finish: {p.reason}"[:300]),
                                     incident_id=p.incident_id)
@@ -150,10 +151,9 @@ class Gateway:
     def follow_up(self, f: FollowUp, incident_id: str = "") -> dict:
         """Request permanent removal of something an executed containment holds."""
         try:
-            actions = self.edge.exec_get("actions", limit=200)
+            rec = self.edge.exec_get("action", action_id=f.action_id)
         except EdgeError as exc:
             return {"status": "error", "detail": str(exc)}
-        rec = next((a for a in actions if a["id"] == f.action_id), None)
         if rec is None or rec["status"] != "executed" or rec["action"] not in FOLLOW_UP:
             return {"status": "denied", "detail": "no active containment with that id"}
         action = FOLLOW_UP[rec["action"]]

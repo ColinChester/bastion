@@ -38,12 +38,21 @@ class EdgeClient:
             resp = self._http.get(f"/v1/{name}", params=params)
         except httpx.HTTPError as exc:
             raise EdgeError(f"can't reach bastiond's edge API: {exc}") from exc
-        if resp.status_code == 404 and resp.json().get("error") == "not found":
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise EdgeError(
+                f"edge API {name}: unreadable reply (HTTP {resp.status_code})") from exc
+        if not isinstance(body, dict):
+            raise EdgeError(f"edge API {name}: unexpected reply (HTTP {resp.status_code})")
+        if resp.status_code == 404 and body.get("error") == "not found":
             return None
         if resp.status_code != 200:
             raise EdgeError(f"edge API {name}: HTTP {resp.status_code} "
-                            f"{resp.json().get('error', '')}")
-        return resp.json()["result"]
+                            f"{body.get('error', '')}")
+        if "result" not in body:
+            raise EdgeError(f"edge API {name}: missing result in reply")
+        return body["result"]
 
     def ack(self, detection_id: int) -> bool:
         try:
