@@ -108,7 +108,7 @@ can bill for sustained CPU use even during the free trial.
 
 Each is a pull request with tests.
 
-- [ ] **Sleep handling:** the core only polls the Mac today, so a sleeping Mac can't tell it
+- [x] **Sleep handling** (built; it runs on the Mac first)**:** the core only polls the Mac today, so a sleeping Mac can't tell it
       anything. Add a small endpoint with its own token on the server, where bastiond posts a
       heartbeat every minute and a message on sleep and wake. The core counts an unreachable Mac
       separately from a failing model, stays quiet (digest included) while the Mac sleeps, and

@@ -16,6 +16,7 @@ from bastion.config import CONSOLE_PORT, Config, ConfigPermissionError, load_con
 
 # Commands that read bastiond's root-only data folder or config.
 NEEDS_ROOT = {"status", "doctor", "report", "test-push", "detections", "enable-edge-api",
+              "enable-presence",
               "backfill-index", "enable-executor", "autonomy", "passkey", "actions",
               "approvals", "approve", "deny", "undo", "audit"}
 
@@ -192,6 +193,29 @@ def cmd_enable_edge_api(args, cfg) -> int:
                 fh.write(token + "\n")
     print(f"Edge API enabled on {cfg.edge_api.bind}:{cfg.edge_api.port}. "
           "Restart bastiond to apply.")
+    return 0
+
+
+def cmd_enable_presence(args, cfg) -> int:
+    """Send bastiond's heartbeat to the core at --url. The token comes on stdin, so it never
+    shows in the process list."""
+    from bastion.config import DEFAULT_CONFIG_PATH, ENV_CONFIG, set_toml_value
+    from bastion.presence import allowed_url
+
+    if os.geteuid() != 0:
+        sys.exit(_need_sudo("enable-presence"))
+    token = sys.stdin.readline().strip()
+    if len(token) < 32 or not token.isalnum():
+        sys.exit("Give a token of at least 32 letters and digits on stdin.")
+    if not allowed_url(args.url):
+        sys.exit("The url must be https, or http on this Mac.")
+    path = Path(args.config or os.environ.get(ENV_CONFIG, DEFAULT_CONFIG_PATH))
+    text = path.read_text() if path.exists() else ""
+    text = set_toml_value(text, "presence", "url", json.dumps(args.url))
+    text = set_toml_value(text, "presence", "token", json.dumps(token))
+    path.write_text(text)
+    path.chmod(0o600)
+    print(f"Heartbeat goes to {args.url}. Restart bastiond to apply.")
     return 0
 
 
@@ -494,6 +518,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("detections", help="list detections since a time")
     p.add_argument("--since", type=float, default=0, help="epoch seconds (default: all)")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("enable-presence", help="send this Mac's heartbeat to the core")
+    p.add_argument("--url", required=True, help="the console, e.g. http://127.0.0.1:8787")
     p = sub.add_parser("enable-edge-api", help="turn on the local API for the orchestrator")
     p.add_argument("--token-file", help="write the API token to this file (mode 600)")
     p.add_argument("--quiet-bastiond-pushes", action="store_true",
@@ -544,7 +570,8 @@ def main(argv: list[str] | None = None) -> int:
         "posture": cmd_posture,
         "whoowns": cmd_whoowns, "test-push": cmd_test_push, "report": cmd_report,
         "rules": cmd_rules, "replay": cmd_replay, "detections": cmd_detections,
-        "enable-edge-api": cmd_enable_edge_api, "backfill-index": cmd_backfill_index,
+        "enable-edge-api": cmd_enable_edge_api, "enable-presence": cmd_enable_presence,
+        "backfill-index": cmd_backfill_index,
         "enable-executor": cmd_enable_executor, "autonomy": cmd_autonomy,
         "gateway-keygen": cmd_gateway_keygen,
         "passkey": cmd_passkey, "actions": cmd_actions, "approvals": cmd_approvals,

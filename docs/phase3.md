@@ -105,6 +105,12 @@ The script creates the signing key (it stays in `deploy/.env.gateway`, never pri
 gives bastiond the public half, starts the gateway container and leaves everything in
 shadow mode.
 
+## Heartbeat
+
+The setup script also gives bastiond a heartbeat to the console (`[presence]` in config.toml).
+"Bastion: your Mac went silent" means 15 minutes without any sign of bastiond and no sleep
+message. Shutting the Mac down, or closing it without a network, can cause one too.
+
 ## Limits worth knowing
 
 - **bastiond is still one root process.** The plan's split into an unprivileged detector

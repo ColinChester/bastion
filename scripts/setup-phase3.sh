@@ -113,6 +113,13 @@ set_env "$GWF" BASTION_GATEWAY_TOKEN "$(get_env "$ENVF" BASTION_GATEWAY_TOKEN)"
 set_env "$GWF" BASTION_EDGE_TOKEN "$(get_env "$ENVF" BASTION_EDGE_TOKEN)"
 set_env "$ENVF" COMPOSE_PROFILES actions
 
+step "Heartbeat (tells sleep apart from silence)"
+if [[ -z "$(get_env "$ENVF" BASTION_PRESENCE_TOKEN)" ]]; then
+  set_env "$ENVF" BASTION_PRESENCE_TOKEN "$(openssl rand -hex 32)"
+fi
+get_env "$ENVF" BASTION_PRESENCE_TOKEN \
+  | sudo "$BASTION" enable-presence --url http://127.0.0.1:8787 | sed 's/^/    /'
+
 step "Turn on the executor"
 sudo "$BASTION" enable-executor --public-key "$PUB" --rp-id "$RP" --origin "$CONSOLE" \
   | sed 's/^/    /'
@@ -125,7 +132,7 @@ step "Build and start the containers"
 "${COMPOSE[@]}" up -d --build 2>&1 | tail -8 | sed 's/^/    /'
 
 step "Checks"
-sleep 5
+sleep 15   # the heartbeat retries every 10 s while the console restarts
 "${COMPOSE[@]}" exec -T core bastion-core check | sed 's/^/    /' || true
 sudo "$BASTION" doctor | grep -E "executor|passkey|audit" | sed 's/^/    /' || true
 
