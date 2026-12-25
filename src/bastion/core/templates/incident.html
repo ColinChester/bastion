@@ -13,9 +13,10 @@
     <dt>Confidence</dt><dd>{{ "%.0f"|format(inc.decision.confidence * 100) }}%</dd>
     <dt>Severity</dt><dd>{{ inc.decision.severity }}</dd>
     <dt>Rule</dt><dd>{{ inc.title }} ({{ inc.rule_severity }})</dd>
-    <dt>Triaged by</dt><dd>{{ inc.domain|capitalize }}{% if "warden" in inc.models %},
+    <dt>Triaged by</dt><dd>{% if inc.set_aside %}no one: analysis kept failing
+      {% else %}{{ inc.domain|capitalize }}{% if "warden" in inc.models %},
       reviewed by Warden{% if not inc.decision.agrees_with_agent %} (disagreed){% endif %}
-      {% else %}; closed without Warden review{% endif %}</dd>
+      {% else %}; closed without Warden review{% endif %}{% endif %}</dd>
     <dt>Cost</dt><dd>${{ "%.4f"|format(inc.cost_usd) }}
       ({{ inc.models.values()|unique|join(", ") }})</dd>
   </dl>

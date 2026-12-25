@@ -11,6 +11,18 @@ class EdgeError(RuntimeError):
     pass
 
 
+class OutcomeUnknown(EdgeError):
+    """A request was sent but not answered, so the Mac may have acted on it, or still may."""
+
+
+def never_ran(exc: Exception) -> bool:
+    """True if a failed HTTP request can't have had an effect: it was never sent, or it was
+    refused. Anything else (a timeout, a dropped connection, a server error) is unknown."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code < 500
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+
+
 class Edge(Protocol):
     def query(self, name: str, **params): ...
     def ack(self, detection_id: int) -> bool: ...
@@ -42,14 +54,23 @@ class EdgeClient:
 
     # ---- executor (Phase 3) -------------------------------------------------------
     def _exec(self, method: str, op: str, **kw):
+        def no_answer(why: str) -> EdgeError:
+            if method != "POST":   # a read has no outcome to wonder about
+                return EdgeError(f"no answer from the Mac ({why})")
+            return OutcomeUnknown(f"no answer from the Mac ({why}); it may still have worked")
+
         try:
             resp = self._http.request(method, f"/v1/exec/{op}", **kw)
         except httpx.HTTPError as exc:
-            raise EdgeError(f"can't reach bastiond's edge API: {exc}") from exc
+            if never_ran(exc):
+                raise EdgeError(f"can't reach bastiond's edge API: {exc}") from exc
+            raise no_answer(type(exc).__name__) from exc
+        if resp.status_code >= 500:
+            raise no_answer(f"HTTP {resp.status_code}")
         try:
             body = resp.json()
         except ValueError as exc:
-            raise EdgeError(f"executor {op}: HTTP {resp.status_code}") from exc
+            raise no_answer(f"unreadable reply, HTTP {resp.status_code}") from exc
         if resp.status_code != 200:
             raise EdgeError(body.get("error", f"HTTP {resp.status_code}"))
         return body["result"]

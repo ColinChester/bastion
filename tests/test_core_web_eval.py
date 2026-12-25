@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import tomllib
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from bastion.core.schemas import Verdict
 from bastion.core.settings import Settings
 from bastion.core.tracing import setup_tracing
 from bastion.core.web import create_app
+from bastion.core.worker import set_aside
 from bastion.daemon import Pipeline
 from bastion.edge_api import EdgeQueries
 from bastion.store import Store
@@ -57,6 +59,24 @@ def test_incident_page_renders_and_escapes_untrusted_text(cfg, tmp_path):
     assert client.get("/incident/nope").status_code == 404
     assert client.get("/?verdict=benign").status_code == 200
     assert client.post("/").status_code == 405  # incident pages are read-only
+
+
+def test_console_shows_failing_and_set_aside_detections(cfg, tmp_path):
+    _, edge = _seed(cfg)
+    core, settings = CoreStore(":memory:"), Settings(data_dir=tmp_path)
+    core.set_state("heartbeat_ms", str(int(time.time() * 1000)))
+    client = TestClient(create_app(settings, core))
+    det = edge.query("pending")[0]
+    core.add_triage_failure(det["detection_id"], counted=True)
+    assert "running, 1 retrying" in client.get("/").text
+    inc = set_aside(det, ValueError(f"bad {XSS}"))
+    core.save_incident(inc)
+    home = client.get("/").text
+    assert "Not analysed: Gatekeeper Disabled" in home and "retrying" not in home
+    assert "<b>1</b>\n    <span class=\"muted\">to review" in home
+    page = client.get(f"/incident/{inc.id}").text
+    assert "no one: analysis kept failing" in page and "spctl --master-disable" in page
+    assert XSS not in page
 
 
 def test_labels_load_and_cover_every_rule():

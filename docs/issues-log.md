@@ -9,6 +9,8 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 54 | 2026-12-25 | Actions | A containment that timed out was reported as "nothing was done" | fixed |
+| 53 | 2026-12-25 | Agents | One detection that always failed blocked every newer one | fixed |
 | 52 | 2026-12-25 | Detection | The credential rule and two others trusted a program by part of its path, wherever it was | fixed |
 | 51 | 2026-12-25 | Actions, Agents | File detections could not be contained: the program that touched the file was sent as "parent" | fixed |
 | 50 | 2026-12-21 | Actions, Detection | Three bypasses from a code review: look-alike names escaped suspension, a fake `git` could read SSH keys unflagged, and any local process could deny an approval | fixed |
@@ -64,6 +66,56 @@ Status is one of: fixed, mitigated, documented, open.
 
 ---
 
+## 54. A containment that timed out was reported as "nothing was done"
+
+**Symptom.** If the Mac took longer than the core's timeout to pause a program or move a
+file, the incident and the push said nothing was done, although the action could still finish.
+
+**Cause.** The gateway treated every failed request to the executor as "nothing ran", and the
+worker did the same for the gateway. That is only true if the request was never sent or was
+refused, not after a timeout, a dropped connection or a server error.
+
+**Fix.** `edge.never_ran` tells the two apart. A request that was sent but not answered is
+`unknown`, and the push says the Mac didn't confirm it. On each later pass, `Worker.settle`
+reads the executor's action and approval records, which already carry the incident id, and
+stores the real result. If the incident notifies, one more push follows once none of its actions
+is still unknown. An earlier action on the same target can settle it too, because the executor
+answers a repeat with the earlier one. If the command has expired and there is no trace
+of it, the action becomes `no_record`. It only reads: no command is sent again, and signing,
+policy and the executor are unchanged. If the Mac can't be reached the action stays `unknown`.
+Commit `fd76203`, wording and clock differences in the commit after it.
+
+Test: `test_timeout_is_unknown_then_settles_on_what_really_happened`,
+`test_lost_command_stays_unknown_until_it_can_no_longer_run`,
+`test_earlier_request_does_not_settle_a_command_that_could_still_run`,
+`test_only_requests_that_may_have_run_are_unknown` and the others in that section.
+
+## 53. One detection that always failed blocked every newer one
+
+**Symptom.** If triage of one detection failed every time, the worker kept retrying it and
+never reached newer ones, while the console said "running".
+
+**Cause.** `run_once` handled detections oldest first and any exception ended the pass, so the
+next pass started with the same one.
+
+**Fix.** A failed detection goes to the back of the queue and the pass carries on. After three
+failed tries (the retries wait 1 and 20 minutes) it is saved as an incident headed "Not
+analysed", with the error, and acknowledged. High and critical ones are pushed, and the daily
+digest counts them as needing review. The console shows "running, N retrying" meanwhile. A
+model error counts as a try only if the provider answered something in the same pass, so an
+outage leaves everything waiting. Two limits: an outage that starts partway through a pass can
+use up one try, and a lone detection the provider always refuses looks like an outage, so it is
+retried until another one succeeds alongside it. It shows as retrying and blocks nothing.
+Commit `fd76203`, the case of 100 waiting at once in the commit after it.
+
+Test: `test_failing_detection_is_retried_then_set_aside_without_blocking`,
+`test_many_failing_detections_do_not_starve_a_new_one`,
+`test_a_full_page_of_waiting_detections_does_not_hide_a_new_one`,
+`test_outage_that_starts_mid_pass_recovers`,
+`test_provider_outage_never_sets_detections_aside`,
+`test_model_error_partway_through_counts_against_the_detection`,
+`test_detection_that_cannot_be_saved_is_still_set_aside`,
+`test_console_shows_failing_and_set_aside_detections`.
 ## 52. Rule exclusions trusted part of a path, wherever it was
 
 **Symptom.** A repo audit found that the credential-store rule's exclusions for browser

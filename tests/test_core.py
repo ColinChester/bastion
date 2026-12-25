@@ -13,6 +13,7 @@ import pytest
 from conftest import exec_cols, oq
 
 from bastion.collectors import RawRecord
+from bastion.core import worker as worker_mod
 from bastion.core.agents import system_prompt
 from bastion.core.corestore import CoreStore
 from bastion.core.edge import LocalEdge
@@ -163,6 +164,150 @@ def test_provider_outage_leaves_detection_pending(env):
         w.run_once()
     assert env["core"].list_incidents() == []
     assert len(env["edge"].query("pending")) == 1
+
+
+# ---- a detection that always fails (issue 53) -------------------------------------------
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    monkeypatch.setattr(worker_mod, "RETRY_WAIT_MS", {1: 0, 2: 0})
+
+
+def seed(env, n, first_pid=400, cmd="spctl --master-disable"):
+    """`n` more high-severity detections, each about its own copy of the tool."""
+    for i in range(n):
+        cols = exec_cols(f"/opt/x{first_pid + i}/spctl", cmd, pid=first_pid + i)
+        cols["time"] = str(T0 + 10 + i)
+        env["pipe"].handle(RawRecord("osquery", oq("process_events", cols)))
+
+
+def failing_on(pids, exc=None, partway=False):
+    """A script that fails on detections about these pids and is normal for the rest."""
+    def script(model, system, messages, tools, force_tool):
+        poisoned = any(f'"pid": {p},' in messages[0]["content"] for p in pids)
+        if poisoned and (force_tool or not partway):
+            raise exc or ValueError("cannot handle this one")
+        return standard_script()(model, system, messages, tools, force_tool)
+    return script
+
+
+def by_detection(env):
+    incidents = (env["core"].get_incident(i["id"]) for i in env["core"].list_incidents())
+    return {i.detection["subject"]["process"]["pid"]: i for i in incidents}
+
+
+@pytest.mark.parametrize("exc", [ValueError("cannot handle this one"),
+                                 ModelError("BadRequestError: prompt is too long")])
+def test_failing_detection_is_retried_then_set_aside_without_blocking(env, no_wait, exc):
+    start_at_zero(env)
+    seed(env, 1)
+    w, _ = worker(env, failing_on([300], exc))  # 300 is the oldest detection
+    assert w.run_once() == 1
+    assert set(by_detection(env)) == {400}      # the newer one got through
+    assert len(env["edge"].query("pending")) == 1
+    env["pushes"].clear()
+    for pid in (401, 402):                      # two more tries, alongside newer work
+        assert by_detection(env).get(300) is None
+        seed(env, 1, pid)
+        assert w.run_once() == 1
+    assert env["edge"].query("pending") == []   # out of the queue...
+    aside = by_detection(env)[300]              # ...and on the incident list
+    assert aside.set_aside and aside.decision.verdict == Verdict.INCONCLUSIVE
+    assert aside.decision.headline == "Not analysed: Gatekeeper Disabled With spctl"
+    assert aside.decision.severity == "high" and str(exc) in aside.errors[0]
+    assert aside.responses == []
+    told = [p for p in env["pushes"] if "Not analysed" in p.headers["Title"]]
+    assert len(told) == 1 and "/" not in told[0].content.decode()
+    title, body = digest_text(env["core"], None, env["settings"])
+    assert title == "Bastion daily: 4 to review" and "1 could not be analysed" in body
+    assert w.run_once() == 0
+
+
+def test_many_failing_detections_do_not_starve_a_new_one(env):
+    start_at_zero(env)
+    seed(env, 14)
+    w, _ = worker(env, failing_on([300, *range(400, 414)]))
+    w.run_once()
+    w.run_once()
+    seed(env, 1, 500)
+    assert w.run_once() == 1 and set(by_detection(env)) == {500}
+
+
+def test_a_full_page_of_waiting_detections_does_not_hide_a_new_one(env):
+    start_at_zero(env)
+    seed(env, 104, 1000)
+    env["store"].db.execute("UPDATE detections SET time_ms = id")
+    for d in env["edge"].query("pending", limit=100):
+        env["core"].add_triage_failure(d["detection_id"], counted=True)
+    w, _ = worker(env, standard_script())
+    assert w.run_once() == 5
+
+
+def test_outage_that_starts_mid_pass_recovers(env, no_wait):
+    start_at_zero(env)
+    seed(env, 3)
+    w, _ = worker(env, failing_on([400, 401, 402], ModelError("APIConnectionError")))
+    with pytest.raises(ModelError):
+        w.run_once()                             # the first is triaged, then it goes down
+    w, _ = worker(env, failing_on([300, 400, 401, 402], ModelError("APIConnectionError")))
+    for _ in range(5):
+        with pytest.raises(ModelError):
+            w.run_once()                         # still down: these use up no tries
+    assert set(by_detection(env)) == {300}
+    w, _ = worker(env, standard_script())
+    assert w.run_once() == 3 and not any(i.set_aside for i in by_detection(env).values())
+
+
+def test_failed_detection_waits_before_its_next_try(env):
+    start_at_zero(env)
+    w, model = worker(env, failing_on([300]))
+    w.run_once()
+    calls = len(model.calls)
+    w.run_once()
+    assert calls == 1 and len(model.calls) == calls
+    assert env["core"].retrying() == 1
+
+
+def test_provider_outage_never_sets_detections_aside(env, no_wait):
+    """Every call fails: that's the provider, not the detections."""
+    start_at_zero(env)
+    seed(env, 3)
+
+    def down(*_):
+        raise ModelError("APIConnectionError: connection error")
+
+    w, model = worker(env, down)
+    for _ in range(12):
+        with pytest.raises(ModelError):
+            w.run_once()
+    assert len(model.calls) == 24               # gives up after two in a row, each pass
+    assert env["core"].list_incidents() == [] and len(env["edge"].query("pending")) == 4
+    w, _ = worker(env, standard_script())       # back up: everything is triaged
+    assert w.run_once() == 4 and env["edge"].query("pending") == []
+    assert env["core"].retrying() == 0
+
+
+def test_model_error_partway_through_counts_against_the_detection(env, no_wait):
+    """The provider answered the analyst, then always fails on Warden's call. Retrying that
+    for ever would also use up the daily spend cap."""
+    start_at_zero(env)
+    w, _ = worker(env, failing_on([300], ModelError("APITimeoutError"), partway=True))
+    for _ in range(3):
+        w.run_once()
+    assert by_detection(env)[300].set_aside
+
+
+def test_detection_that_cannot_be_saved_is_still_set_aside(env, no_wait):
+    """Half a surrogate pair survives JSON but can't be stored as text."""
+    start_at_zero(env)
+    env["edge"].ack(env["edge"].query("pending")[0]["detection_id"])
+    seed(env, 1, cmd="spctl --master-disable \udc80")
+    w, _ = worker(env, standard_script())
+    for _ in range(3):
+        w.run_once()
+    aside = by_detection(env)[400]
+    assert aside.set_aside and env["edge"].query("pending") == []
+    assert aside.detection["subject"]["process"]["cmd_line"] == "spctl --master-disable ?"
 
 
 def test_routing_and_per_agent_tools():
