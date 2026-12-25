@@ -25,7 +25,7 @@ detection:
   pipe:
     CommandLine|re:
       # | sh, |bash, | /bin/zsh, | sudo -E bash (but not | shasum)
-      - '\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:/\S*/)?(?:env\s+)?(?:ba|z|da|k)?sh(?:\s|$|["'';)&|])'
+      - '\|\s*(?:sudo\s+(?:-\S+\s+|root\s+)*)?(?:/\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?:\s|$|["'';)&|])'
       # $(curl ...) and `curl ...`
       - '(?:\$\(|`)\s*(?:/\S*/)?(?:curl|wget)\s'
       # bash <(curl ...), source <(curl ...)

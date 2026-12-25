@@ -32,7 +32,7 @@ detection:
       - '/dseditgroup'
   dseditgroup_add:      # -t user is optional
     Image|endswith: '/dseditgroup'
-    CommandLine|re: '\s-a\s.*\sadmin\s*$'
+    CommandLine|re: '\s-o\s+edit\s(?:.*\s)?-a\s+\S+\s(?:.*\s)?admin(?:\s|$)'
   condition: sysadminctl or dscl_create or (admin_tool and admin_group) or dseditgroup_add
 falsepositives:
   - You creating a test account on purpose

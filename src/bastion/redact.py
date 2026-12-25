@@ -40,13 +40,14 @@ _BUILTIN: list[tuple[str, str]] = [
     ("jwt", r"\beyJ[A-Za-z0-9_\-]{8,4000}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),
     ("bearer", r"(?i)\b(?:bearer|basic|token)\s+(?P<secret>[A-Za-z0-9._~+/%=\-]{16,})"),
     ("authorization", r"(?i)\bauthorization[\"']?\s*[:=]\s*[\"']?(?:[a-z][a-z0-9\-]{1,20}\s+)?"
-                      r"(?P<secret>[^\s\"',;]{6,})"),
+                      r"(?!https?://)(?P<secret>[^\s\"',;|&]{6,})"),
     # Only the name=value pairs: osquery joins arguments without quotes, so the rest of the
-    # command (the address it contacts) follows on the same line.
-    ("cookie", r"(?i)\bcookie[\"']?\s*:\s*(?P<secret>[^\s\"'=;]+=[^\s\"';]+"
-               r"(?:;\s*[^\s\"'=;]+=[^\s\"';]+)*)"),
-    ("curl_user", r"\bcurl\s[^|;&\n]{0,1000}?(?<=\s)(?:-[a-zA-Z]{0,8}[uU]|--(?:proxy-)?user)[\s=]*"
-                  r"[\"']?[^\s:\"']{1,200}:(?P<secret>[^\s\"']+)"),
+    # command (the address it contacts) follows on the same line. These stop at | ; & so that
+    # a value can't hide "|sh" from the rules.
+    ("cookie", r"(?i)\bcookie[\"']?\s*:\s*(?P<secret>[^\s\"'=;|&]+=[^\s\"';|&]+"
+               r"(?:;\s*[^\s\"'=;|&]+=[^\s\"';|&]+)*)"),
+    ("curl_user", r"\bcurl\s[^|;&\n]{0,1000}?(?<=\s)(?:-[a-zA-Z]{0,8}[uU]\s*|--(?:proxy-)?user"
+                  r"[\s=]+)[\"']?[^\s:\"']{1,200}:(?P<secret>[^\s\"'|;&]+)"),
     ("url_credentials", r"(?i)\b[a-z][a-z0-9+.\-]{0,30}://[^/\s:@]+:(?P<secret>[^@\s/]+)@"),
     (
         "secret_assignment",
@@ -60,7 +61,7 @@ _BUILTIN: list[tuple[str, str]] = [
         # not shell syntax: that would hide a command from the rules.
         r"\s*[\"']?(?!(?i:bearer|basic|token)\s)(?P<secret>"
         r"(?<=\")[^\"\n$`|<>;&()]{6,200}(?=\")|(?<=')[^'\n$`|<>;&()]{6,200}(?=')"
-        r"|[^\s\"'&,;]{6,})",
+        r"|[^\s\"'&,;|]{6,})",
     ),
     (
         "url_query_secret",
