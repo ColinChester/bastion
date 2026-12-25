@@ -428,4 +428,4 @@ The 200 tests run anywhere without macOS or a model; the real Mac and real model
 | Review | `sudo bastion report`, `sudo bastion actions` | False-positive review sheet; what the executor did or would have done |
 | Remove | `./scripts/uninstall.sh` | Removes the daemons and tools |
 
-Every bug, misfire and install surprise is logged in `docs/issues-log.md` (36 entries so far), and design choices in `docs/decisions.md`.
+Every bug, misfire and install surprise is logged in `docs/issues-log.md` (57 entries so far), and design choices in `docs/decisions.md`.

@@ -1,4 +1,4 @@
-"""bastion-core: run the triage loop, the incident page, checks and evaluations."""
+"""bastion-core: run the triage loop, the web console, checks and evaluations."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="run the triage loop")
-    p = sub.add_parser("web", help="serve the read-only incident page")
+    p = sub.add_parser("web", help="serve the web console (incidents and approvals)")
     p.add_argument("--host", default="0.0.0.0")  # inside the container; published to localhost
     p.add_argument("--port", type=int, default=8787)
     p = sub.add_parser("gateway", help="run the action gateway (policy + command signing)")

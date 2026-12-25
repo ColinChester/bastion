@@ -90,12 +90,6 @@ class EdgeClient:
     def exec_post(self, op: str, body: dict):
         return self._exec("POST", op, json=body)
 
-    def healthy(self) -> bool:
-        try:
-            return self._http.get("/v1/health").status_code == 200
-        except httpx.HTTPError:
-            return False
-
 
 class LocalEdge:
     """Calls EdgeQueries directly (same validation as HTTP). For tests and replays."""

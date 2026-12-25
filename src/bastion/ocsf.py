@@ -28,7 +28,6 @@ CLASSES = {
 
 # Process Activity
 PROC_LAUNCH = 1
-PROC_TERMINATE = 2
 # File System Activity
 FILE_CREATE = 1
 FILE_READ = 2
@@ -106,14 +105,6 @@ def get(event: dict, dotted: str, default: Any = None) -> Any:
         else:
             return default
     return cur
-
-
-def set_path(event: dict, dotted: str, value: Any) -> None:
-    parts = dotted.split(".")
-    cur = event
-    for part in parts[:-1]:
-        cur = cur.setdefault(part, {})
-    cur[parts[-1]] = value
 
 
 def detection_finding(

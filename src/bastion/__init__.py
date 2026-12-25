@@ -1,9 +1,9 @@
 """Bastion: autonomous multi-agent endpoint security for macOS.
 
-This package currently implements Phases 0 and 1 of the plan: the edge daemon
-(`bastiond`) that collects telemetry, normalizes it to OCSF, redacts secrets,
-stores it locally and runs Sigma detections in shadow mode, plus the Phase 0
-tooling (posture checks, triage, push test, false-positive report).
+The package has three parts: the Mac daemon (`bastiond`: collect telemetry, normalize it
+to OCSF, redact secrets, store it locally, run detections) with its posture, triage and
+report tools; `bastion.core`, which runs in containers (agents, action gateway, web
+console); and `bastion.executor`, the only part that changes the system.
 """
 
 __version__ = "0.1.0"

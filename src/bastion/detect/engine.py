@@ -154,13 +154,13 @@ class DetectionEngine:
         if event.get("activity_id") != ocsf.FILE_CREATE:
             return
         seen = not self.store.baseline_touch("persistence", key, now)
-        removed = self.store.baseline_last(REMOVED_KIND, key)
+        removed = self.store.baseline_entry(REMOVED_KIND, key)
         if removed is not None:
             self.store.baseline_forget(REMOVED_KIND, key)
             # An item that was gone for a while and comes back is new again (an attacker
             # re-installing it, or the user reinstalling an app). A remove and re-add
             # moments apart is osquery flicker and stays quiet.
-            if now - removed >= REAPPEAR_MS:
+            if now - removed["last_ms"] >= REAPPEAR_MS:
                 seen = False
         p["seen_before"] = seen
 

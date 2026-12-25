@@ -22,6 +22,8 @@ import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
+from bastion import ocsf
+
 SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -84,15 +86,6 @@ CREATE INDEX IF NOT EXISTS detections_published ON detections(published, id);
 """
 
 
-def _dig(obj: dict, dotted: str):
-    cur = obj
-    for part in dotted.split("."):
-        if not isinstance(cur, dict):
-            return None
-        cur = cur.get(part)
-    return cur
-
-
 def _pack(obj: dict) -> bytes:
     return zlib.compress(json.dumps(obj, separators=(",", ":")).encode(), 6)
 
@@ -134,10 +127,10 @@ class Store:
                 int(event.get("class_uid", 0)),
                 event.get("metadata", {}).get("log_name", "unknown"),
                 _pack(event),
-                _dig(event, "process.pid"),
-                _dig(event, "actor.process.pid"),
-                _dig(event, "process.file.path"),
-                _dig(event, "file.path"),
+                ocsf.get(event, "process.pid"),
+                ocsf.get(event, "actor.process.pid"),
+                ocsf.get(event, "process.file.path"),
+                ocsf.get(event, "file.path"),
             ),
         )
         return int(cur.lastrowid)
@@ -179,8 +172,8 @@ class Store:
             updates = []
             for event_id, body in rows:
                 ev = _unpack(body)
-                updates.append((_dig(ev, "process.pid"), _dig(ev, "actor.process.pid"),
-                                _dig(ev, "process.file.path"), _dig(ev, "file.path"),
+                updates.append((ocsf.get(ev, "process.pid"), ocsf.get(ev, "actor.process.pid"),
+                                ocsf.get(ev, "process.file.path"), ocsf.get(ev, "file.path"),
                                 event_id))
             self.db.execute("BEGIN")
             self.db.executemany("UPDATE events SET pid = ?, ppid = ?, proc_path = ?, "
@@ -201,17 +194,6 @@ class Store:
     def get_event(self, event_id: int) -> dict | None:
         row = self.db.execute("SELECT body FROM events WHERE id = ?", (event_id,)).fetchone()
         return _unpack(row[0]) if row else None
-
-    def iter_events(self, since_ms: int = 0, class_uid: int | None = None) -> Iterator[dict]:
-        q = "SELECT id, body FROM events WHERE time_ms >= ?"
-        args: list = [since_ms]
-        if class_uid is not None:
-            q += " AND class_uid = ?"
-            args.append(class_uid)
-        for event_id, body in self.db.execute(q + " ORDER BY time_ms", args):
-            ev = _unpack(body)
-            ev["_id"] = event_id
-            yield ev
 
     def count_events_by_source(self, since_ms: int) -> dict[str, int]:
         rows = self.db.execute(
@@ -240,8 +222,8 @@ class Store:
             # The same file write arrives from FSEvents (no process) and Endpoint Security
             # (with the writing process). Keep whichever copy says who did it.
             stored = _unpack(row[1])
-            if not _dig(stored, "actor.process.file.path") and \
-                    _dig(finding, "actor.process.file.path"):
+            if not ocsf.get(stored, "actor.process.file.path") and \
+                    ocsf.get(finding, "actor.process.file.path"):
                 self.db.execute("UPDATE detections SET body = ?, event_id = ? WHERE id = ?",
                                 (_pack(finding), event_id, row[0]))
             return int(row[0]), False
@@ -308,22 +290,10 @@ class Store:
 
     def iter_detections(self, since_ms: int = 0) -> Iterator[dict]:
         for row in self.db.execute(
-            "SELECT id, time_ms, rule_id, title, severity, hits, last_ms, event_id, body "
-            "FROM detections WHERE last_ms >= ? ORDER BY time_ms",
+            f"SELECT {self._DET_COLS} FROM detections WHERE last_ms >= ? ORDER BY time_ms",
             (since_ms,),
         ):
-            det_id, t, rule_id, title, sev, hits, last_ms, event_id, body = row
-            yield {
-                "id": det_id,
-                "time_ms": t,
-                "rule_id": rule_id,
-                "title": title,
-                "severity": sev,
-                "hits": hits,
-                "last_ms": last_ms,
-                "event_id": event_id,
-                "finding": _unpack(body),
-            }
+            yield self._detection_row(row)
 
     # ---- baseline -----------------------------------------------------------------
     def baseline_touch(self, kind: str, key: str, now_ms: int) -> bool:
@@ -339,11 +309,6 @@ class Store:
             (kind, key, now_ms, now_ms),
         )
         return True
-
-    def baseline_last(self, kind: str, key: str) -> int | None:
-        row = self.db.execute("SELECT last_ms FROM baseline WHERE kind = ? AND key = ?",
-                              (kind, key)).fetchone()
-        return row[0] if row else None
 
     def baseline_forget(self, kind: str, key: str) -> None:
         self.db.execute("DELETE FROM baseline WHERE kind = ? AND key = ?", (kind, key))

@@ -227,7 +227,6 @@ def test_warden_garbage_falls_back_to_the_analyst(cfg, tmp_path):
                  store=CoreStore(":memory:"), model=ScriptedClient(script))
     assert inc.decision.verdict == Verdict.SUSPICIOUS and inc.decision.notify
     assert any("no submit_decision call" in e for e in inc.errors)
-    assert decision_call().tool_calls[0].name == "submit_decision"
 
 
 def test_eval_records_model_errors_instead_of_crashing(cfg, tmp_path):

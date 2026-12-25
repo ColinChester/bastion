@@ -1,9 +1,11 @@
-"""bastiond: the Mac edge daemon (Phase 1, shadow mode).
+"""bastiond: the Mac edge daemon.
 
 collectors -> normalize (OCSF) -> redact -> store -> detect -> store detections
 
-Nothing is blocked or changed in Phase 1. Detections are stored for the
-false-positive review and summarized in one daily push.
+The pipeline only records; it changes nothing on the Mac. The containers read detections
+through the edge API, which this daemon starts, and only the executor (when enabled) acts
+on them. The daemon's own pushes follow `notify.mode`: "daily" sends one summary a day,
+"high_live" also pushes high-severity hits, and "off" sends nothing.
 """
 
 from __future__ import annotations

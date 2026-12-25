@@ -1,5 +1,6 @@
-"""Bastion core (Phase 2): the Warden orchestrator and its domain agents.
+"""Bastion core: the Warden orchestrator and its domain agents.
 
-Runs in a container, separate from bastiond. It can reach the Mac only through
-bastiond's read-only edge API, so nothing an agent does here can change the system.
+Runs in containers, separate from bastiond, and reaches the Mac only through bastiond's
+edge API. Agents only read and can only name an action. The action gateway (also in this
+package) decides and signs it, and the executor on the Mac re-checks it.
 """

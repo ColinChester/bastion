@@ -18,10 +18,6 @@ def b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def unb64u(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 class SoftPasskey:
     def __init__(self, rp_id: str, origin: str, user_verified: bool = True):
         self.rp_id, self.origin, self.uv = rp_id, origin, user_verified

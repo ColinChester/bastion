@@ -430,7 +430,7 @@ def test_benign_needs_a_basis_that_names_what_the_software_is():
     d = enforce_policy(_decision("benign", benign_basis="developer_toolchain"),
                        _finding("suspicious"), det)
     assert d.verdict == Verdict.BENIGN
-    # medium-severity rules are flagged for the digest, not pushed
+    # on a medium-severity rule too, an untrusted basis is flagged and pushed
     d = enforce_policy(_decision("benign"), _finding("benign", "user_initiated"),
                        {"title": "x", "severity": "medium"})
     assert d.verdict == Verdict.SUSPICIOUS and d.notify

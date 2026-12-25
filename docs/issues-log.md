@@ -935,7 +935,7 @@ like what credential stealers do.
 **Fix.** A narrow filter: the parent process is `gh` **and** the service name starts
 with `gh:`. Any other program reading keychain secrets still alerts.
 
-Commit `1c150ab`. Test: `test_gh_cli_keychain_read_is_filtered`.
+Commit `1c150ab`. Test: `test_gh_token_read_needs_gh_as_the_parent`.
 
 ## 19. Listener baseline ballooned to 1,239 entries
 
