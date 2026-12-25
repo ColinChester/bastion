@@ -111,6 +111,38 @@ The setup script also gives bastiond a heartbeat to the console (`[presence]` in
 "Bastion: your Mac went silent" means 15 minutes without any sign of bastiond and no sleep
 message. Shutting the Mac down, or closing it without a network, can cause one too.
 
+## Core on a server
+
+To run the core, console and ntfy on a separate Tailscale server while keeping bastiond, the
+action gateway and Phoenix on the Mac, set `BASTION_CORE_HOST` in `deploy/.env` to the server's
+plain lowercase Tailscale host name (no scheme, port or path):
+
+```bash
+BASTION_CORE_HOST=bastion-vm.example.ts.net
+```
+
+Then run `./scripts/setup-phase2.sh` or `./scripts/setup-phase3.sh`:
+
+- `core`, `web` and `ntfy` on the Mac are stopped first (not removed; their volumes stay for
+  rollback), so two cores never run at once.
+- `deploy/docker-compose.mac.yml` runs only the gateway and Phoenix.
+- `BASTION_CONSOLE_URL` and the executor origin are set to `https://<host>` (port 443, no port in
+  the URL), the RP id to `<host>`, `NTFY_BASE_URL` to `https://<host>:8443`, and the heartbeat to
+  `https://<host>`.
+- Tailscale Serve on the Mac shares the edge API (`--tcp=8765`), the gateway (`--tcp=8788`), and
+  only Phoenix's `/v1/traces` path (`--http=6006 --set-path=/v1/traces`). Existing Serve entries
+  (such as 443) are left alone, and `tailscale serve reset` is never called.
+- The non-secret console address is written to `/opt/bastion/console-url` (mode 644) so
+  `bastion console` opens the server's address without sudo.
+- Sync `BASTION_EDGE_TOKEN`, `BASTION_GATEWAY_TOKEN`, `BASTION_PRESENCE_TOKEN` and
+  `BASTION_NTFY_TOPIC` to `/opt/bastion/.env` on the server with `./scripts/deploy-aws.sh env`.
+
+To roll back to all-on-the-Mac, clear `BASTION_CORE_HOST` in `deploy/.env` and re-run
+`./scripts/setup-phase3.sh`. It recognises that the stored console address belonged to the server,
+restores this Mac's address with port 8444 (and ntfy on 8443), points the heartbeat back to
+`http://127.0.0.1:8787`, removes `/opt/bastion/console-url` and Bastion's three server-mode Serve
+entries, and brings all containers back up.
+
 ## Limits worth knowing
 
 - **bastiond is still one root process.** The plan's split into an unprivileged detector

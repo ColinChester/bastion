@@ -1,0 +1,151 @@
+# Shared helpers for running Bastion's core on a separate Tailscale host (BASTION_CORE_HOST).
+# Sourced by scripts/setup-phase2.sh and scripts/setup-phase3.sh after note/warn/die are defined.
+# Compatible with bash 3.2 on macOS.
+
+CONSOLE_URL_FILE="${CONSOLE_URL_FILE:-/opt/bastion/console-url}"
+
+validate_core_host() {
+  local host="$1"
+  local re='^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+ts\.net$'
+  if [[ ! "$host" =~ $re ]]; then
+    die "BASTION_CORE_HOST must be a plain lowercase *.ts.net host name (no scheme, port or path), e.g. bastion-vm.example.ts.net"
+  fi
+}
+
+find_tailscale() {
+  local c
+  for c in tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+    if command -v "$c" >/dev/null 2>&1; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 0
+}
+
+local_ts_name() {
+  local ts="$1"
+  [[ -n "$ts" ]] || return 0
+  "$ts" status --json 2>/dev/null \
+    | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1 || true
+}
+
+write_console_url() {
+  local url="$1"
+  printf '%s\n' "$url" | sudo tee "$CONSOLE_URL_FILE" >/dev/null
+  sudo chmod 644 "$CONSOLE_URL_FILE"
+}
+
+clear_console_url() {
+  if [[ -e "$CONSOLE_URL_FILE" ]]; then
+    sudo rm -f "$CONSOLE_URL_FILE"
+  fi
+}
+
+stop_local_core() {
+  local repo="$1"
+  # Stop without removing containers or volumes so rollback keeps its data.
+  docker compose -f "$repo/deploy/docker-compose.yml" stop core web ntfy 2>&1 | sed 's/^/    /'
+}
+
+serve_mac_backends() {
+  local ts="$1" ok=1
+  if ! "$ts" serve --bg --tcp=8765 tcp://127.0.0.1:8765 >/dev/null 2>&1; then
+    warn "tailscale serve failed for edge API (tcp 8765)."
+    ok=0
+  fi
+  if ! "$ts" serve --bg --tcp=8788 tcp://127.0.0.1:8788 >/dev/null 2>&1; then
+    warn "tailscale serve failed for gateway (tcp 8788)."
+    ok=0
+  fi
+  # Tailscale Serve strips --set-path before proxying, so repeat /v1/traces on the target
+  # to keep only that path reachable while forwarding it intact to Phoenix.
+  if ! "$ts" serve --bg --http=6006 --set-path=/v1/traces http://127.0.0.1:6006/v1/traces >/dev/null 2>&1; then
+    warn "tailscale serve failed for Phoenix /v1/traces (http 6006)."
+    ok=0
+  fi
+  if [[ $ok -eq 1 ]]; then
+    note "edge API: tcp 8765 -> 127.0.0.1:8765"
+    note "gateway:  tcp 8788 -> 127.0.0.1:8788"
+    note "traces:   http 6006 /v1/traces -> 127.0.0.1:6006/v1/traces"
+  fi
+}
+
+unserve_mac_backends() {
+  local ts="$1" mode="${2:-always}" has_8765=0 has_8788=0 has_6006=0
+  if [[ "$mode" == "--if-present" ]]; then
+    local status found
+    status="$("$ts" serve status --json 2>/dev/null || true)"
+    [[ -n "$status" ]] || return 0
+    if command -v python3 >/dev/null 2>&1; then
+      found="$(printf '%s' "$status" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+tcp = d.get("TCP") or {}
+if (tcp.get("8765") or {}).get("TCPForward") == "127.0.0.1:8765":
+    print("8765")
+if (tcp.get("8788") or {}).get("TCPForward") == "127.0.0.1:8788":
+    print("8788")
+for hp, cfg in (d.get("Web") or {}).items():
+    if hp.endswith(":6006"):
+        h = (cfg.get("Handlers") or {}).get("/v1/traces") or {}
+        if "127.0.0.1:6006" in h.get("Proxy", ""):
+            print("6006")
+            break
+' 2>/dev/null || true)"
+      case "$found" in *8765*) has_8765=1 ;; esac
+      case "$found" in *8788*) has_8788=1 ;; esac
+      case "$found" in *6006*) has_6006=1 ;; esac
+    fi
+    [[ $((has_8765 + has_8788 + has_6006)) -gt 0 ]] || return 0
+  else
+    has_8765=1; has_8788=1; has_6006=1
+  fi
+  if [[ $has_8765 -eq 1 ]]; then
+    "$ts" serve --tcp=8765 off >/dev/null 2>&1 || warn "couldn't remove tailscale serve tcp 8765"
+  fi
+  if [[ $has_8788 -eq 1 ]]; then
+    "$ts" serve --tcp=8788 off >/dev/null 2>&1 || warn "couldn't remove tailscale serve tcp 8788"
+  fi
+  if [[ $has_6006 -eq 1 ]]; then
+    "$ts" serve --http=6006 --set-path=/v1/traces off >/dev/null 2>&1 \
+      || warn "couldn't remove tailscale serve http 6006 /v1/traces"
+  fi
+  note "removed Bastion's server-mode Tailscale Serve entries (8765, 8788, 6006 /v1/traces)"
+}
+
+_check_http_ok() {
+  local label="$1" url="$2" attempts="${3:-1}" i body
+  for i in $(seq 1 "$attempts"); do
+    body="$(curl -fsS --max-time 5 "$url" 2>/dev/null || true)"
+    if [[ "$body" == *'"ok":true'* || "$body" == *'"ok": true'* ]]; then
+      note "[ ok ] $label ($url)"
+      return 0
+    fi
+    [[ "$i" -lt "$attempts" ]] && sleep 2
+  done
+  warn "[fail] $label ($url)"
+  return 1
+}
+
+check_mac_and_server() {
+  local core_host="$1"
+  _check_http_ok "edge API" "http://127.0.0.1:8765/v1/health" 5 || true
+  _check_http_ok "gateway"  "http://127.0.0.1:8788/healthz" 10 || true
+  _check_http_ok "console"  "https://$core_host/healthz" 3 || true
+}
+
+print_server_env_note() {
+  cat <<'EOF2'
+
+Match these keys in /opt/bastion/.env on the server (never printed here):
+  BASTION_EDGE_TOKEN
+  BASTION_GATEWAY_TOKEN
+  BASTION_PRESENCE_TOKEN
+  BASTION_NTFY_TOPIC
+Send them with:  ./scripts/deploy-aws.sh env
+EOF2
+}

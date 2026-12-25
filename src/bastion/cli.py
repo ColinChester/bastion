@@ -12,7 +12,13 @@ from datetime import datetime
 from pathlib import Path
 
 from bastion import __version__
-from bastion.config import CONSOLE_PORT, Config, ConfigPermissionError, load_config
+from bastion.config import (
+    CONSOLE_PORT,
+    CONSOLE_URL_FILE,
+    Config,
+    ConfigPermissionError,
+    load_config,
+)
 
 # Commands that read bastiond's root-only data folder or config.
 NEEDS_ROOT = {"status", "doctor", "report", "test-push", "detections", "enable-edge-api",
@@ -421,12 +427,24 @@ def _console_answers(url: str) -> bool | None:
         return False
 
 
+def _saved_console_url() -> str:
+    try:
+        url = CONSOLE_URL_FILE.read_text().strip().rstrip("/")
+    except OSError:
+        return ""
+    return url if url.startswith("https://") else ""
+
+
 def console_url(cfg, runner) -> tuple[str, str]:
     """The console's address and where it came from. config.toml's executor.origin (set by
-    setup-phase3.sh) wins; without sudo that file is unreadable, so ask Tailscale for this
+    setup-phase3.sh) wins; without sudo that file is unreadable, so check the non-secret
+    console-url file (written when the core lives on a server), then ask Tailscale for this
     Mac's name, the same way setup-phase2.sh does; last, the local-only address."""
     if cfg.executor.origin:
         return cfg.executor.origin.rstrip("/"), "config.toml"
+    saved = _saved_console_url()
+    if saved:
+        return saved, str(CONSOLE_URL_FILE)
     for cli_path in TAILSCALE_CLIS:
         res = runner.run([cli_path, "status", "--json"], timeout=10)
         if not res.ok:

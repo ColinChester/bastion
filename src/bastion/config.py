@@ -16,6 +16,9 @@ ENV_CONFIG = "BASTION_CONFIG"
 # The console's own Tailscale Serve port (also in scripts/setup-phase2.sh and -phase3.sh).
 # Not 443: other apps on this Mac, such as T3 Code, claim that one (issue 62).
 CONSOLE_PORT = 8444
+# Non-secret console URL written when the core lives on a server. Lives under /opt/bastion
+# (world-readable) because config.toml is root-only, so `bastion console` works without sudo.
+CONSOLE_URL_FILE = Path("/opt/bastion/console-url")
 
 
 @dataclass

@@ -58,9 +58,10 @@ class _ConsoleRunner:
 
 
 @pytest.fixture(autouse=True)
-def _console_up(monkeypatch):
-    """No test asks a real address."""
+def _console_up(monkeypatch, tmp_path):
+    """No test asks a real address or reads this Mac's saved console URL."""
     monkeypatch.setattr(cli, "_console_answers", lambda url: True)
+    monkeypatch.setattr(cli, "CONSOLE_URL_FILE", tmp_path / "no-console-url")
 
 
 TS_JSON = json.dumps({"Self": {"DNSName": "mac.tail1234.ts.net."}})
@@ -109,6 +110,63 @@ def test_console_open_opens_the_address(monkeypatch, cfg):
     assert runner.calls == [["open", "https://mac.tail1234.ts.net"]]
     monkeypatch.setattr(cli, "_runner", lambda: _ConsoleRunner(open_ok=False))
     assert cli.main(["console", "--open"]) == 1
+
+
+def test_console_uses_saved_server_url_without_sudo(monkeypatch, capsys, tmp_path):
+    url_file = tmp_path / "console-url"
+    url_file.write_text("https://bastion-vm.example.ts.net/\n")
+    runner = _ConsoleRunner()
+    monkeypatch.setattr(cli, "CONSOLE_URL_FILE", url_file)
+    monkeypatch.setattr(cli, "load_config", _deny_config)
+    monkeypatch.setattr(cli, "_runner", lambda: runner)
+    assert cli.main(["console", "--open"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "https://bastion-vm.example.ts.net\n"
+    assert "https://bastion-vm.example.ts.net/approvals" in out.err
+    assert runner.calls == [["open", "https://bastion-vm.example.ts.net"]]
+
+
+def test_console_config_origin_beats_saved_server_url(monkeypatch, capsys, cfg, tmp_path):
+    url_file = tmp_path / "console-url"
+    url_file.write_text("https://bastion-vm.example.ts.net\n")
+    cfg.executor.origin = "https://mac.tail1234.ts.net:8444"
+    monkeypatch.setattr(cli, "CONSOLE_URL_FILE", url_file)
+    monkeypatch.setattr(cli, "load_config", lambda path=None: cfg)
+    monkeypatch.setattr(cli, "_runner", _ConsoleRunner)
+    assert cli.main(["console"]) == 0
+    assert capsys.readouterr().out == "https://mac.tail1234.ts.net:8444\n"
+
+
+def test_console_ignores_invalid_saved_server_url(monkeypatch, capsys, tmp_path):
+    url_file = tmp_path / "console-url"
+    url_file.write_text("http://bastion-vm.example.ts.net\n")
+    runner = _ConsoleRunner({
+        "tailscale": Result(0, TS_JSON, ""),
+    })
+    monkeypatch.setattr(cli, "CONSOLE_URL_FILE", url_file)
+    monkeypatch.setattr(cli, "load_config", _deny_config)
+    monkeypatch.setattr(cli, "_runner", lambda: runner)
+    assert cli.main(["console"]) == 0
+    assert capsys.readouterr().out == "https://mac.tail1234.ts.net:8444\n"
+
+
+def test_console_warns_when_server_url_does_not_answer_as_bastion(monkeypatch, capsys, tmp_path):
+    url_file = tmp_path / "console-url"
+    url_file.write_text("https://bastion-vm.example.ts.net\n")
+
+    def get(url, timeout):
+        assert url == "https://bastion-vm.example.ts.net/healthz"
+        return httpx.Response(200, text="<html>other app</html>")
+
+    monkeypatch.setattr(cli, "CONSOLE_URL_FILE", url_file)
+    monkeypatch.setattr(cli, "load_config", _deny_config)
+    monkeypatch.setattr(cli, "_runner", _ConsoleRunner)
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(cli, "_console_answers", ANSWERS)
+    assert cli.main(["console"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "https://bastion-vm.example.ts.net\n"
+    assert "Another program answers at this address" in err
 
 
 ANSWERS = cli._console_answers
