@@ -341,7 +341,8 @@ rendered = (
 pathlib.Path(sys.argv[2]).write_text(rendered)
 PY
 
-  local domain="gui/$(id -u)"
+  local domain
+  domain="gui/$(id -u)"
   launchctl bootout "${domain}/${PLIST_LABEL}" >/dev/null 2>&1 || true
   launchctl bootstrap "$domain" "$PLIST_PATH"
   log "Installed launchd agent ${PLIST_LABEL} (nightly at 03:30, missed runs fire on wake)."
@@ -349,7 +350,8 @@ PY
 
 do_uninstall() {
   [[ $EUID -ne 0 ]] || die "Run --uninstall as yourself, not root."
-  local domain="gui/$(id -u)"
+  local domain
+  domain="gui/$(id -u)"
   launchctl bootout "${domain}/${PLIST_LABEL}" >/dev/null 2>&1 || true
   rm -f "$PLIST_PATH"
   log "Removed launchd agent ${PLIST_LABEL}. Existing backups remain in $BACKUP_DIR."
