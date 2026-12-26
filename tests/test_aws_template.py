@@ -337,7 +337,9 @@ def test_cloud_init_packages_security_and_settings():
     # The console and ntfy ports must match what docker-compose.aws.yml publishes.
     compose = (REPO / "deploy" / "docker-compose.aws.yml").read_text(encoding="utf-8")
     for https, port in (("443", "8787"), ("8443", "8090")):
-        serve = f"tailscale serve --bg --https={https} 'http://[::1]:{port}'"
+        # Bounded and not fatal: a refusal must not stop the server from becoming ready.
+        serve = (f"timeout 60 tailscale serve --yes --bg --https={https} 'http://[::1]:{port}' \\\n"
+                 "  || echo")
         assert f'"[::1]:{port}:' in compose
         assert (boot.index("tailscale status --json") < boot.index(serve)
                 < boot.index("/var/lib/bastion-ready"))

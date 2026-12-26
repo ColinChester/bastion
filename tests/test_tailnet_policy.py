@@ -14,7 +14,8 @@ STATUS = {
     "User": {"7": {"LoginName": "me@example.com"}},
     "Peer": {
         "a": {"UserID": 7, "TailscaleIPs": PHONE},
-        "b": {"UserID": 9, "TailscaleIPs": ["100.64.0.3"], "Tags": ["tag:bastion-vm"]},
+        "b": {"UserID": 7, "TailscaleIPs": ["100.64.0.3"], "Tags": ["tag:bastion-vm"]},
+        "c": {"UserID": 9, "TailscaleIPs": ["100.64.0.4"]},   # someone else's
     },
 }
 
@@ -39,26 +40,32 @@ def _policy(tmp_path):
 def test_server_reaches_only_three_ports_on_the_mac(tmp_path):
     p = _policy(tmp_path)
     assert "acls" not in p
-    assert not any("*" in g["src"] + g["dst"] for g in p["grants"])
-    from_server = [g for g in p["grants"] if g["src"] != ["autogroup:owner"]]
-    assert from_server == [{"src": ["tag:bastion-vm"], "dst": ["mac-ip4", "mac-ip6"],
-                            "ip": ["tcp:8765", "tcp:8788", "tcp:6006"]}]
+    assert p["grants"] == [
+        {"src": ["autogroup:owner"], "dst": ["autogroup:self"], "ip": ["*"]},
+        {"src": ["autogroup:owner"], "dst": ["tag:bastion-vm"],
+         "ip": ["tcp:22", "tcp:443", "tcp:8443"]},
+        {"src": ["tag:bastion-vm"], "dst": ["mac-ip4", "mac-ip6"],
+         "ip": ["tcp:8765", "tcp:8788", "tcp:6006"]},
+    ]
     assert p["hosts"] == {"mac-ip4": MAC[0], "mac-ip6": MAC[1]}
 
 
 def test_ssh_is_ubuntu_only_and_never_prompts(tmp_path):
     p = _policy(tmp_path)
-    rules = [r for r in p["ssh"] if r["dst"] == ["tag:bastion-vm"]]
-    assert [(r["action"], r["src"], r["users"]) for r in rules] == [
-        ("accept", ["autogroup:owner"], ["ubuntu"])]
-    assert not any("tag:bastion-vm" in r["src"] for r in p["ssh"])
-    assert p["sshTests"][0]["src"] == "me@example.com"
+    assert p["ssh"] == [
+        {"action": "check", "src": ["autogroup:owner"], "dst": ["autogroup:self"],
+         "users": ["autogroup:nonroot", "root"]},
+        {"action": "accept", "src": ["autogroup:owner"], "dst": ["tag:bastion-vm"],
+         "users": ["ubuntu"]},
+    ]
+    assert p["sshTests"] == [{"src": "me@example.com", "dst": ["tag:bastion-vm"],
+                              "accept": ["ubuntu"], "deny": ["root"]}]
 
 
 def test_policy_tests_cover_the_phone_but_not_the_server_itself(tmp_path):
     deny = _policy(tmp_path)["tests"][0]["deny"]
     assert {"100.64.0.2:443", "[fd7a:115c:a1e0::2]:443", "mac-ip4:3773", "mac-ip6:443"} <= set(deny)
-    assert not any("100.64.0.3" in d for d in deny)
+    assert not any("100.64.0.3" in d or "100.64.0.4" in d for d in deny)
 
 
 def test_refuses_to_run_signed_out_or_on_a_tagged_device(tmp_path):

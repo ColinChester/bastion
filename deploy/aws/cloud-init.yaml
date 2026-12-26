@@ -170,8 +170,11 @@ write_files:
 
       # Share the console and ntfy with the tailnet; they answer once deploy-aws.sh starts them.
       # [::1], because Docker ignores 127.0.0.1 ports on an IPv6-only network.
-      tailscale serve --bg --https=443 'http://[::1]:8787'
-      tailscale serve --bg --https=8443 'http://[::1]:8090'
+      # If Tailscale refuses or waits for an answer, carry on: it can be repeated over SSH.
+      timeout 60 tailscale serve --yes --bg --https=443 'http://[::1]:8787' \
+        || echo "console not shared on 443" >&2
+      timeout 60 tailscale serve --yes --bg --https=8443 'http://[::1]:8090' \
+        || echo "ntfy not shared on 8443" >&2
 
       date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/bastion-ready
       echo "bastion-vm ready" > /etc/motd
