@@ -115,6 +115,7 @@ sys.exit(0)
 """,
     )
 
+    _write_exe(stub_bin / "uname", "#!/bin/sh\necho Darwin\n")   # CI runs on Linux
     _write_exe(
         stub_bin / "launchctl",
         py_rec + 'rec("launchctl", sys.argv[1:])\n',
