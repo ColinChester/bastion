@@ -13,7 +13,7 @@ Description: Bastion server on AWS (us-east-2) - IPv6-only, outbound-only, Tails
 #     - part 2 (cloud-config): deploy/aws/cloud-init.yaml verbatim, which installs
 #       everything, runs tailscale up --auth-key=file:..., and deletes the key file.
 #   The auth key stays readable in EC2 instance metadata as part of user data, so use
-#   a single-use, pre-approved, tagged key expiring in 1 hour and revoke it once the
+#   a single-use, pre-approved, tagged key expiring in 1 day and revoke it once the
 #   server appears in Tailscale.
 #
 # Important update behaviors:
@@ -48,7 +48,7 @@ Parameters:
     MinLength: 1
     AllowedPattern: "^tskey-auth-[A-Za-z0-9-]+$"
     ConstraintDescription: Must be a Tailscale auth key starting with tskey-auth-.
-    Description: Single-use, pre-approved, tagged Tailscale auth key (expires in 1 h).
+    Description: Single-use, pre-approved, tagged Tailscale auth key (expires in 1 day).
 
   BudgetAlertEmail:
     Type: String

@@ -6,7 +6,7 @@
 # before runcmd executes.
 #
 # Note: EC2 keeps user data readable in instance metadata for the lifetime of the
-# instance, so use a single-use, pre-approved, tagged key expiring in 1 hour and
+# instance, so use a single-use, pre-approved, tagged key expiring in 1 day and
 # revoke it as soon as the host joins Tailscale.
 #
 # Docker packages: Ubuntu 24.04 noble-updates/noble-security provides docker.io
@@ -167,6 +167,14 @@ write_files:
         echo "tailscale BackendState is '$ts_state'" >&2
         exit 1
       fi
+
+      # Share the console and ntfy with the tailnet; they answer once deploy-aws.sh starts them.
+      # [::1], because Docker ignores 127.0.0.1 ports on an IPv6-only network.
+      # If Tailscale refuses or waits for an answer, carry on: it can be repeated over SSH.
+      timeout 60 tailscale serve --yes --bg --https=443 'http://[::1]:8787' \
+        || echo "console not shared on 443" >&2
+      timeout 60 tailscale serve --yes --bg --https=8443 'http://[::1]:8090' \
+        || echo "ntfy not shared on 8443" >&2
 
       date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/bastion-ready
       echo "bastion-vm ready" > /etc/motd

@@ -68,6 +68,7 @@ The core reads detections and acknowledges them, the gateway sends signed comman
 | gateway | Container | compose network only, :8788 | Command-signing private key, Cedar policy |
 | ntfy | Container | 127.0.0.1:8090 → tailnet :8443 | Push topic cache |
 | phoenix | Container | 127.0.0.1:6006 | Traces |
+| trace-filter | Container, only with the core on a server | 127.0.0.1:6007 | Lets the server add traces, nothing else |
 
 ## Repository structure
 

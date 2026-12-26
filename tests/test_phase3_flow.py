@@ -4,7 +4,9 @@ system calls are faked."""
 
 from __future__ import annotations
 
+import shutil
 import signal
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -56,14 +58,17 @@ class DirectGateway:
 
 
 @pytest.fixture
-def world(cfg, tmp_path):
-    evil = tmp_path / "Users" / "colin" / "Downloads" / "evil"
+def world(cfg, tmp_path, request):
+    # Under /tmp itself, for the temp-folder rule: on a Mac, tmp_path is in /var/folders.
+    home = Path(tempfile.mkdtemp(prefix="bastion-test-", dir=Path("/tmp").resolve()))
+    request.addfinalizer(lambda: shutil.rmtree(home, ignore_errors=True))
+    evil = home / "Users" / "colin" / "Downloads" / "evil"
     evil.parent.mkdir(parents=True)
     evil.write_bytes(b"\xcf\xfa\xed\xfe payload")
     signer = Signer()
     x = cfg.executor
     x.enabled, x.command_public_key, x.rp_id, x.origin = True, signer.public, RP, ORIGIN
-    x.quarantine_roots = [str(tmp_path / "Users") + "/"]
+    x.quarantine_roots = [str(home / "Users") + "/"]
     system = FakeSystem()
     system.procs[4000] = ProcInfo(4000, str(evil), "Wed Nov 11 12:00:00 2026")
     executor = Executor(cfg, ExecStore(":memory:"), system)

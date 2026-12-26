@@ -67,6 +67,16 @@ def cmd_gateway(args, s: Settings) -> int:
     return 0
 
 
+def cmd_trace_filter(args, s: Settings) -> int:
+    import uvicorn
+
+    from bastion.core.tracefilter import MAX_CONNECTIONS, create_app
+
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning",
+                limit_concurrency=MAX_CONNECTIONS)
+    return 0
+
+
 def cmd_check(args, s: Settings) -> int:
     """Verify each dependency and say exactly what is wrong."""
     from bastion.core.models import ModelError
@@ -194,6 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("gateway", help="run the action gateway (policy + command signing)")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8788)
+    p = sub.add_parser("trace-filter", help="let the server add traces to Phoenix, nothing else")
+    p.add_argument("--host", default="0.0.0.0")
+    p.add_argument("--port", type=int, default=6007)
     p = sub.add_parser("check", help="verify edge API, model key, push and budget")
     p.add_argument("--push", action="store_true", help="also send a test notification")
     p = sub.add_parser("eval", help="grade the agents against the labeled set")
@@ -212,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     for noisy in ("httpx", "httpx2", "httpcore", "anthropic"):  # one line per request
         logging.getLogger(noisy).setLevel(logging.WARNING)
     handler = {"run": cmd_run, "web": cmd_web, "gateway": cmd_gateway, "check": cmd_check,
-               "eval": cmd_eval,
+               "trace-filter": cmd_trace_filter, "eval": cmd_eval,
                "digest": cmd_digest}[args.cmd]
     return handler(args, Settings.from_env())
 

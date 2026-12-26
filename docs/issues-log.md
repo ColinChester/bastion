@@ -9,6 +9,8 @@ Status is one of: fixed, mitigated, documented, open.
 
 | # | Date | Area | Issue | Status |
 | --- | --- | --- | --- | --- |
+| 66 | 2026-12-25 | Tooling | A Phase 3 test passed on Linux but failed on the Mac's temp folder | fixed |
+| 65 | 2026-12-25 | Install | Sharing only Phoenix's `/v1/traces` path still lets the server delete traces | fixed |
 | 64 | 2026-12-25 | Agents | Phoenix's page, which shows the Mac's traces, loaded an analytics image and fonts from outside | fixed |
 | 63 | 2026-12-25 | Install | Docker silently ignored `127.0.0.1` ports on an IPv6-only network | fixed |
 | 62 | 2026-12-25 | Console, Install | `bastion console` opened T3 Code: both apps served on the Mac's Tailscale port 443 | fixed |
@@ -75,6 +77,33 @@ Status is one of: fixed, mitigated, documented, open.
 | 1 | 2026-10-31 | Build | Small build and test failures during development | fixed |
 
 ---
+
+## 66. A test depended on where the temp folder is
+
+**Symptom.** `test_one_event_two_detections_one_action` failed on the Mac with one detection
+instead of two, on `main` too. CI passed.
+
+**Cause.** The test needs *Execution From a Temporary or Shared Folder* to fire, which covers
+`/tmp`. pytest's folder is under `/tmp` on Linux but `/var/folders` on a Mac.
+
+**Fix.** The fixture puts its test program in `/tmp` itself and removes it afterwards.
+
+## 65. The shared traces path also allows deleting
+
+**Symptom.** Found while sharing the Mac's ports for the AWS server. Over Tailscale,
+`DELETE /v1/traces/<id>` on port 6006 reached Phoenix (it answered "Trace … not found"). Listing
+and reading are refused with 404, as planned.
+
+**Cause.** A Tailscale Serve path also matches everything below it. Phoenix has
+`DELETE /v1/traces/<id>` and `POST /v1/traces/transfer` there, has no login, and accepts its own
+numbered ids, which can be guessed. So a stolen server could delete every trace. A second Serve
+entry for `/v1/traces/` can't block this: Tailscale replaces the first entry with it.
+
+**Fix.** Before any server existed: Serve now points at a small filter
+(`src/bastion/core/tracefilter.py`, port 6007 on the Mac) that passes on only `POST /v1/traces`,
+without the caller's other headers or Phoenix's reply. Gate 3 now checks deleting too.
+
+Tests: `test_nothing_else_reaches_phoenix`, `test_passes_on_new_traces_without_other_headers`.
 
 ## 64. Phoenix's page loaded things from outside
 
