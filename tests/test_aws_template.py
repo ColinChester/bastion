@@ -334,7 +334,13 @@ def test_cloud_init_packages_security_and_settings():
     assert 'rm -f "$authkey_file"' in boot
     assert "ssh.socket" not in boot
     assert "systemctl disable" not in boot
-    assert boot.index("tailscale status --json") < boot.index("/var/lib/bastion-ready")
+    # The console and ntfy ports must match what docker-compose.aws.yml publishes.
+    compose = (REPO / "deploy" / "docker-compose.aws.yml").read_text(encoding="utf-8")
+    for https, port in (("443", "8787"), ("8443", "8090")):
+        serve = f"tailscale serve --bg --https={https} 'http://[::1]:{port}'"
+        assert f'"[::1]:{port}:' in compose
+        assert (boot.index("tailscale status --json") < boot.index(serve)
+                < boot.index("/var/lib/bastion-ready"))
 
 
 def test_create_aws_dry_run_never_calls_aws(tmp_path):

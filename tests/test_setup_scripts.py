@@ -319,7 +319,7 @@ def test_phase2_core_host_set(tmp_path):
     assert ["serve", "--bg", "--tcp=8788", "tcp://127.0.0.1:8788"] in ts_calls
     assert [
         "serve", "--bg", "--http=6006", "--set-path=/v1/traces",
-        "http://127.0.0.1:6006/v1/traces",
+        "http://127.0.0.1:6007/v1/traces",
     ] in ts_calls
     assert not any(
         "reset" in a or "--https=8444" in a or "--https=8443" in a or "--https=443" in a
@@ -330,6 +330,7 @@ def test_phase2_core_host_set(tmp_path):
     assert curl_urls == [
         "http://127.0.0.1:8765/v1/health",
         "http://127.0.0.1:8788/healthz",
+        "http://127.0.0.1:6007/healthz",
         f"https://{CORE_HOST}/healthz",
     ]
 
@@ -478,7 +479,7 @@ def test_phase3_core_host_set(tmp_path):
     assert ["serve", "--bg", "--tcp=8788", "tcp://127.0.0.1:8788"] in ts_calls
     assert [
         "serve", "--bg", "--http=6006", "--set-path=/v1/traces",
-        "http://127.0.0.1:6006/v1/traces",
+        "http://127.0.0.1:6007/v1/traces",
     ] in ts_calls
     assert not any("reset" in a or "--https=8444" in a or "--https=8443" in a for a in ts_calls)
 
@@ -486,6 +487,7 @@ def test_phase3_core_host_set(tmp_path):
     assert curl_urls == [
         "http://127.0.0.1:8765/v1/health",
         "http://127.0.0.1:8788/healthz",
+        "http://127.0.0.1:6007/healthz",
         f"https://{CORE_HOST}/healthz",
     ]
 
@@ -569,7 +571,9 @@ def test_rollback_refuses_while_the_server_still_runs(tmp_path, script):
     assert not any(c["tool"] in ("docker", "sudo") for c in _calls(log_path))
 
 
-def test_phase3_rollback_clears_leftover_serve_entries_even_after_env_restore(tmp_path):
+@pytest.mark.parametrize("traces_port", ["6006", "6007"])
+def test_phase3_rollback_clears_leftover_serve_entries_even_after_env_restore(
+        tmp_path, traces_port):
     repo, stub_bin, log_path, console_url_file = _make_sandbox(
         tmp_path,
         env_lines=_phase2_env(["BASTION_CORE_HOST="]),
@@ -584,7 +588,7 @@ def test_phase3_rollback_clears_leftover_serve_entries_even_after_env_restore(tm
             "Web": {
                 f"{LOCAL_HOST}:6006": {
                     "Handlers": {
-                        "/v1/traces": {"Proxy": "http://127.0.0.1:6006/v1/traces"},
+                        "/v1/traces": {"Proxy": f"http://127.0.0.1:{traces_port}/v1/traces"},
                     }
                 }
             },

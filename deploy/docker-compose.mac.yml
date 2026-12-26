@@ -1,11 +1,12 @@
-# Mac containers once the core lives on the AWS server: only the action gateway and Phoenix.
+# Mac containers once the core lives on the AWS server: the action gateway, Phoenix, and
+# the filter that lets the server add traces but not read or delete them (issue 65).
 # Uses the same project name and phoenix-data volume as docker-compose.yml so existing traces stay.
 #
 # Do not also start docker-compose.yml's core service: running two cores analyses and pays for
 # every detection twice.
 #
-# Every published port binds to 127.0.0.1; Tailscale Serve exposes the gateway and Phoenix's
-# /v1/traces endpoint to the server only.
+# Every published port binds to 127.0.0.1; Tailscale Serve exposes the gateway and the
+# filter's /v1/traces to the server only, never Phoenix itself.
 name: bastion
 
 services:
@@ -22,6 +23,21 @@ services:
     extends:
       file: docker-compose.yml
       service: phoenix
+
+  trace-filter:
+    # No key, token or data: it needs nothing but Phoenix.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["bastion-core", "trace-filter"]
+    depends_on: [phoenix]
+    ports:
+      - "127.0.0.1:6007:6007"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   phoenix-data:

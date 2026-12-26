@@ -75,16 +75,17 @@ serve_mac_backends() {
     warn "tailscale serve failed for gateway (tcp 8788)."
     ok=0
   fi
-  # Tailscale Serve strips --set-path before proxying, so repeat /v1/traces on the target
-  # to keep only that path reachable while forwarding it intact to Phoenix.
-  if ! "$ts" serve --bg --http=6006 --set-path=/v1/traces http://127.0.0.1:6006/v1/traces >/dev/null 2>&1; then
-    warn "tailscale serve failed for Phoenix /v1/traces (http 6006)."
+  # To the trace filter (6007), never to Phoenix itself: Serve also shares everything below a
+  # path, and Phoenix deletes traces there (issue 65). Serve strips --set-path before proxying,
+  # so the target repeats it.
+  if ! "$ts" serve --bg --http=6006 --set-path=/v1/traces http://127.0.0.1:6007/v1/traces >/dev/null 2>&1; then
+    warn "tailscale serve failed for the trace filter (http 6006)."
     ok=0
   fi
   if [[ $ok -eq 1 ]]; then
     note "edge API: tcp 8765 -> 127.0.0.1:8765"
     note "gateway:  tcp 8788 -> 127.0.0.1:8788"
-    note "traces:   http 6006 /v1/traces -> 127.0.0.1:6006/v1/traces"
+    note "traces:   http 6006 /v1/traces -> 127.0.0.1:6007/v1/traces"
   fi
 }
 
@@ -109,7 +110,8 @@ if (tcp.get("8788") or {}).get("TCPForward") == "127.0.0.1:8788":
 for hp, cfg in (d.get("Web") or {}).items():
     if hp.endswith(":6006"):
         h = (cfg.get("Handlers") or {}).get("/v1/traces") or {}
-        if "127.0.0.1:6006" in h.get("Proxy", ""):
+        # 6006: entries made before the filter existed.
+        if h.get("Proxy", "").startswith(("http://127.0.0.1:6006/", "http://127.0.0.1:6007/")):
             print("6006")
             break
 ' 2>/dev/null || true)"
@@ -152,6 +154,7 @@ check_mac_and_server() {
   local core_host="$1"
   _check_http_ok "edge API" "http://127.0.0.1:8765/v1/health" 5 || true
   _check_http_ok "gateway"  "http://127.0.0.1:8788/healthz" 10 || true
+  _check_http_ok "traces"   "http://127.0.0.1:6007/healthz" 10 || true
   _check_http_ok "console"  "https://$core_host/healthz" 3 || true
 }
 

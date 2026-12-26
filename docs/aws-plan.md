@@ -119,8 +119,8 @@ Each is a pull request with tests.
       edge API and gateway, because Tailscale names don't resolve in a container. Phoenix needs
       the Mac's name, given to the container with its address: Tailscale answers 404 without it;
       memory limits; logs capped at 3 files of 10 MB; no API key in the web container.
-- [x] **Mac containers** (`deploy/docker-compose.mac.yml`)**:** runs only the gateway and Phoenix,
-      with the gateway published on `127.0.0.1:8788`.
+- [x] **Mac containers** (`deploy/docker-compose.mac.yml`)**:** runs only the gateway, Phoenix and (added
+      in step 2) the trace filter, with the gateway published on `127.0.0.1:8788`.
 - [x] **Setup scripts:** a `BASTION_CORE_HOST` setting. When it names the server,
       `setup-phase2.sh`, `setup-phase3.sh` and `bastion console` use the server's address and
       update only the Mac's parts.
@@ -137,20 +137,32 @@ Each is a pull request with tests.
 
 ### 2. Prepare Tailscale
 
-- [ ] Tag the server `tag:bastion-vm`. Tagged devices don't need their login renewed.
-- [ ] Replace the default allow-all rule. The server may reach **only** the Mac's edge API
+Do these in order: the tag must exist before the key, and the allow-all rule must be gone before
+the server joins.
+
+- [ ] Tag the server `tag:bastion-vm`. Tagged devices don't need their login renewed. The policy
+      below creates the tag; the server takes it when it joins.
+- [ ] Replace the default allow-all rule: run `./scripts/tailnet-policy.sh | pbcopy`, keep a copy of
+      the current policy, then replace all of it in the
+      [admin console](https://login.tailscale.com/admin/acls/file). The server may reach **only** the Mac's edge API
       (8765), gateway (8788) and Phoenix (6006). Your own devices may reach the server's console,
       ntfy and SSH (user `ubuntu`, not `root`), and each other as today. The server may not reach
       the phone. Without this, a stolen server could reach everything
       on the Mac's tailnet address, T3 Code included.
-- [ ] On the Mac, share the edge API and gateway, for example
+- [x] On the Mac, share the edge API and gateway, for example
       `tailscale serve --bg --tcp=8765 tcp://127.0.0.1:8765`. Both keep listening on 127.0.0.1
-      only and require their tokens.
-- [ ] Phoenix has no login, so share **only** its `/v1/traces` path. Otherwise the server could
-      read or delete every stored trace.
-- [ ] On the server, share the console on 443 and ntfy on 8443. Point both at `http://[::1]:…`:
-      Docker silently ignores `127.0.0.1` ports on an IPv6-only network.
-- [ ] Create an auth key: single use, pre-approved, tagged, expiring in 1 hour.
+      only and require their tokens. The gateway answers after the move, when
+      `docker-compose.mac.yml` publishes its port. Until then don't run `setup-phase2.sh` or
+      `setup-phase3.sh`: without `BASTION_CORE_HOST`, phase 3 removes these entries.
+- [x] Phoenix has no login, so the server may only add traces. Port 6006 goes to a small filter
+      (`trace-filter` in `docker-compose.mac.yml`) that passes on `POST /v1/traces` and nothing
+      else. Sharing the path directly also allowed deleting ([issue 65](issues-log.md)). Like the
+      gateway, it answers after the move.
+- [x] On the server, share the console on 443 and ntfy on 8443. Point both at `http://[::1]:…`:
+      Docker silently ignores `127.0.0.1` ports on an IPv6-only network. `cloud-init.yaml` does this
+      at first boot.
+- [ ] Create an auth key just before step 3: single use, pre-approved, tagged, expiring in 1 day
+      (the shortest the admin console offers).
 
 ### 3. Create the server
 
@@ -173,11 +185,13 @@ Dry runs on Dec 25, 2026 confirmed that the VPC, gateway and server requests are
 | --- | --- |
 | 1. Network | From inside a container: Anthropic, Docker Hub and ntfy.sh answer in under 2 seconds, the Mac's edge API answers over Tailscale's IPv6, and a trace arrives in Phoenix |
 | 2. Size | Under 5 GB of disk and 800 MB of memory used, with core, web and ntfy running |
-| 3. Closed | No public IPv4, no inbound rules, the Mac's other ports refuse the server, and Phoenix refuses to list traces |
+| 3. Closed | No public IPv4, no inbound rules, the Mac's other ports refuse the server, and Phoenix refuses to list or delete traces |
 | 4. Restart | After a reboot everything returns by itself |
 | 5. Phone | The console opens and a test push arrives with the Mac asleep |
 
 Run gates 1 to 5 without the core's `run` command, so the Mac's core stays the only one working.
+Gate 1 also needs the Mac's trace filter: start it with
+`docker compose -f deploy/docker-compose.mac.yml up -d --build --no-deps trace-filter`.
 
 **If gate 1 fails** and can't be fixed, the last resort is a public IPv4 address, about $3.65 a month.
 

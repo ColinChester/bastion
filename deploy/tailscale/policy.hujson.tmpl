@@ -1,0 +1,63 @@
+// Bastion tailnet policy. Replaces the whole policy, including the default allow-all rule:
+// rules only ever add access, so leaving that rule in would undo everything here.
+//
+// Don't paste this template: ./scripts/tailnet-policy.sh fills in the __NAMES__ and prints it.
+{
+	"tagOwners": {
+		"tag:bastion-vm": ["autogroup:owner"],
+	},
+
+	"hosts": {
+		"mac-ip4": "__MAC_IP4__",
+		"mac-ip6": "__MAC_IP6__",
+	},
+
+	"grants": [
+		// Your own devices reach each other as before. Tagged devices are never included.
+		{"src": ["autogroup:owner"], "dst": ["autogroup:self"], "ip": ["*"]},
+
+		// Your devices reach the server's SSH, console and ntfy.
+		{"src": ["autogroup:owner"], "dst": ["tag:bastion-vm"], "ip": ["tcp:22", "tcp:443", "tcp:8443"]},
+
+		// The server reaches only the Mac's edge API, action gateway and Phoenix.
+		{"src": ["tag:bastion-vm"], "dst": ["mac-ip4", "mac-ip6"], "ip": ["tcp:8765", "tcp:8788", "tcp:6006"]},
+	],
+
+	"ssh": [
+		// Tailscale's default rule for your own devices.
+		{"action": "check", "src": ["autogroup:owner"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"]},
+
+		// "accept", not "check": the nightly backup can't answer a browser prompt.
+		{"action": "accept", "src": ["autogroup:owner"], "dst": ["tag:bastion-vm"], "users": ["ubuntu"]},
+	],
+
+	// Tailscale refuses to save the policy if any of these fail.
+	"tests": [
+		{
+			"src": "tag:bastion-vm",
+			"proto": "tcp",
+			"accept": [
+				"mac-ip4:8765", "mac-ip4:8788", "mac-ip4:6006",
+				"mac-ip6:8765", "mac-ip6:8788", "mac-ip6:6006",
+			],
+			"deny": [
+				"mac-ip4:22", "mac-ip4:443", "mac-ip4:3773", "mac-ip4:5000", "mac-ip4:8443", "mac-ip4:8444",
+				"mac-ip6:22", "mac-ip6:443", "mac-ip6:3773", "mac-ip6:5000", "mac-ip6:8443", "mac-ip6:8444",
+__PEER_DENY__
+			],
+		},
+		{
+			"src": "__OWNER__",
+			"proto": "tcp",
+			"accept": [
+				"mac-ip4:443", "mac-ip4:8443", "mac-ip4:8444",
+				"tag:bastion-vm:22", "tag:bastion-vm:443", "tag:bastion-vm:8443",
+			],
+			"deny": ["tag:bastion-vm:8787", "tag:bastion-vm:8090"],
+		},
+	],
+
+	"sshTests": [
+		{"src": "__OWNER__", "dst": ["tag:bastion-vm"], "accept": ["ubuntu"], "deny": ["root"]},
+	],
+}

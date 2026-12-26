@@ -125,12 +125,13 @@ Then run `./scripts/setup-phase2.sh` or `./scripts/setup-phase3.sh`:
 
 - `core`, `web` and `ntfy` on the Mac are stopped first (not removed; their volumes stay for
   rollback), so two cores never run at once.
-- `deploy/docker-compose.mac.yml` runs only the gateway and Phoenix.
+- `deploy/docker-compose.mac.yml` runs only the gateway, Phoenix and the trace filter.
 - `BASTION_CONSOLE_URL` and the executor origin are set to `https://<host>` (port 443, no port in
   the URL), the RP id to `<host>`, `NTFY_BASE_URL` to `https://<host>:8443`, and the heartbeat to
   `https://<host>`.
 - Tailscale Serve on the Mac shares the edge API (`--tcp=8765`), the gateway (`--tcp=8788`), and
-  only Phoenix's `/v1/traces` path (`--http=6006 --set-path=/v1/traces`). Existing Serve entries
+  the trace filter's `/v1/traces` (`--http=6006 --set-path=/v1/traces`), which lets the server add
+  traces to Phoenix but not read or delete them. Existing Serve entries
   (such as 443) are left alone, and `tailscale serve reset` is never called.
 - The non-secret console address is written to `/opt/bastion/console-url` (mode 644) so
   `bastion console` opens the server's address without sudo.

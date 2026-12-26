@@ -138,7 +138,7 @@ def test_phoenix_loads_nothing_from_outside():
 def test_mac_services_and_ports():
     mac = _load(MAC_FILE, allow_compose_tags=True)
     assert mac["name"] == "bastion"
-    assert set(mac["services"]) == {"gateway", "phoenix"}
+    assert set(mac["services"]) == {"gateway", "phoenix", "trace-filter"}
     assert "phoenix-data" in mac["volumes"]
 
     for name in ("gateway", "phoenix"):
@@ -147,6 +147,10 @@ def test_mac_services_and_ports():
 
     assert mac["services"]["gateway"]["profiles"] == []
     assert mac["services"]["gateway"]["ports"] == ["127.0.0.1:8788:8788"]
+    traces = mac["services"]["trace-filter"]
+    assert traces["ports"] == ["127.0.0.1:6007:6007"]
+    assert not {"env_file", "environment", "volumes"} & set(traces)   # it holds no secret
+    assert traces["read_only"] is True and traces["cap_drop"] == ["ALL"]
     assert "two cores" in MAC_FILE.read_text().lower()
 
     ports = _published_ports(mac)
@@ -242,7 +246,7 @@ def test_docker_compose_config(tmp_path):
         "--env-file", str(env_file),
         "config", "--services",
     ).stdout.splitlines()
-    assert set(mac_services) == {"gateway", "phoenix"}
+    assert set(mac_services) == {"gateway", "phoenix", "trace-filter"}
 
     mac_json = json.loads(
         run(
