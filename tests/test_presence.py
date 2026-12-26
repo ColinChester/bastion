@@ -200,7 +200,7 @@ def quiet(env, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(env["edge"], "query", down)
     env["up"] = lambda: monkeypatch.setattr(env["edge"], "query", real)
-    env["settings"].digest_time = "23:59"
+    monkeypatch.setattr(w, "maybe_digest", lambda: False)   # not a push these tests are about
     return w, env
 
 
