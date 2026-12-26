@@ -135,6 +135,7 @@ for hp, cfg in (d.get("Web") or {}).items():
   fi
   if [[ $has_6006 -eq 1 ]]; then
     # docker-compose.yml doesn't have the filter, so nothing else would ever stop it.
+    # shellcheck disable=SC2153  # REPO is set by the script that sources this file
     docker compose -f "$REPO/deploy/docker-compose.mac.yml" rm -sf trace-filter >/dev/null 2>&1 \
       || warn "couldn't remove the trace filter container"
   fi
