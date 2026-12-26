@@ -2,7 +2,7 @@
 
 Phoenix has no login, and Tailscale Serve shares a path with everything below it, which includes
 Phoenix's DELETE /v1/traces/<id> (issue 65). Serve points here instead. Only the body and its
-two content headers are passed on, always to the same address.
+content type are passed on, always to the same address.
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 UPSTREAM = "http://phoenix:6006/v1/traces"
-MAX_BYTES = 32 * 1024 * 1024
-KEEP = ("content-type", "content-encoding")
+MAX_BYTES = 16 * 1024 * 1024
+MAX_CONNECTIONS = 8   # with MAX_BYTES, keeps it inside the container's memory limit
 
 
 def create_app(client: httpx.AsyncClient | None = None) -> FastAPI:
@@ -27,14 +27,21 @@ def create_app(client: httpx.AsyncClient | None = None) -> FastAPI:
 
     @app.post("/v1/traces")
     async def add_traces(request: Request) -> Response:
-        body = bytearray()
+        # The core sends traces uncompressed. A small compressed body could unpack to gigabytes
+        # inside Phoenix.
+        if request.headers.get("content-encoding", "identity") != "identity":
+            return JSONResponse({"error": "compressed traces are not accepted"}, status_code=415)
+        chunks, size = [], 0
         async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_BYTES:
+            size += len(chunk)
+            if size > MAX_BYTES:
                 return JSONResponse({"error": "too large"}, status_code=413)
-        headers = {k: request.headers[k] for k in KEEP if k in request.headers}
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        chunks.clear()
+        headers = {"content-type": request.headers.get("content-type", "")}
         try:
-            resp = await http.post(UPSTREAM, content=bytes(body), headers=headers)
+            resp = await http.post(UPSTREAM, content=body, headers=headers)
         except httpx.HTTPError:
             return JSONResponse({"error": "Phoenix is not reachable"}, status_code=502)
         # Only the status: the exporter needs no more, and Phoenix's replies stay on the Mac.

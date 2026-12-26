@@ -531,6 +531,8 @@ def test_phase3_rollback_from_server_url(tmp_path):
     assert ["serve", "--tcp=8765", "off"] in ts_calls
     assert ["serve", "--tcp=8788", "off"] in ts_calls
     assert ["serve", "--http=6006", "--set-path=/v1/traces", "off"] in ts_calls
+    assert ["compose", "-f", str(repo / "deploy/docker-compose.mac.yml"), "rm", "-sf",
+            "trace-filter"] in [c["args"] for c in _calls(log_path) if c["tool"] == "docker"]
     assert ["serve", "--bg", "--https=8443", "http://127.0.0.1:8090"] in ts_calls
     assert ["serve", "--bg", "--https=8444", "http://127.0.0.1:8787"] in ts_calls
     assert not any("reset" in a or "--https=443" in " ".join(a) for a in ts_calls)
@@ -601,6 +603,8 @@ def test_phase3_rollback_clears_leftover_serve_entries_even_after_env_restore(
     assert ["serve", "--tcp=8765", "off"] in ts_calls
     assert ["serve", "--tcp=8788", "off"] in ts_calls
     assert ["serve", "--http=6006", "--set-path=/v1/traces", "off"] in ts_calls
+    assert ["compose", "-f", str(repo / "deploy/docker-compose.mac.yml"), "rm", "-sf",
+            "trace-filter"] in [c["args"] for c in _calls(log_path) if c["tool"] == "docker"]
     assert not any("443" in " ".join(a) or "reset" in a for a in ts_calls)
 
 

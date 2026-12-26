@@ -34,6 +34,8 @@ services:
     ports:
       - "127.0.0.1:6007:6007"
     restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

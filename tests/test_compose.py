@@ -150,6 +150,7 @@ def test_mac_services_and_ports():
     traces = mac["services"]["trace-filter"]
     assert traces["ports"] == ["127.0.0.1:6007:6007"]
     assert not {"env_file", "environment", "volumes"} & set(traces)   # it holds no secret
+    assert traces["mem_limit"] == traces["memswap_limit"] == "256m"
     assert traces["read_only"] is True and traces["cap_drop"] == ["ALL"]
     assert "two cores" in MAC_FILE.read_text().lower()
 

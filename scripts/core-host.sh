@@ -133,6 +133,11 @@ for hp, cfg in (d.get("Web") or {}).items():
     "$ts" serve --http=6006 --set-path=/v1/traces off >/dev/null 2>&1 \
       || warn "couldn't remove tailscale serve http 6006 /v1/traces"
   fi
+  if [[ $has_6006 -eq 1 ]]; then
+    # docker-compose.yml doesn't have the filter, so nothing else would ever stop it.
+    docker compose -f "$REPO/deploy/docker-compose.mac.yml" rm -sf trace-filter >/dev/null 2>&1 \
+      || warn "couldn't remove the trace filter container"
+  fi
   note "removed Bastion's server-mode Tailscale Serve entries (8765, 8788, 6006 /v1/traces)"
 }
 

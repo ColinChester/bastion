@@ -70,9 +70,10 @@ def cmd_gateway(args, s: Settings) -> int:
 def cmd_trace_filter(args, s: Settings) -> int:
     import uvicorn
 
-    from bastion.core.tracefilter import create_app
+    from bastion.core.tracefilter import MAX_CONNECTIONS, create_app
 
-    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning",
+                limit_concurrency=MAX_CONNECTIONS)
     return 0
 
 
