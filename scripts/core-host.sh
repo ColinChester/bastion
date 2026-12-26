@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for running Bastion's core on a separate Tailscale host (BASTION_CORE_HOST).
 # Sourced by scripts/setup-phase2.sh and scripts/setup-phase3.sh after note/warn/die are defined.
 # Compatible with bash 3.2 on macOS.
