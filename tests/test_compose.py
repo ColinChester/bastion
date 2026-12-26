@@ -262,4 +262,4 @@ def test_docker_compose_config(tmp_path):
     bad_env.write_text("TZ=America/New_York\n")
     res = run("-f", str(tmp_path / AWS_FILE.name), "--env-file", str(bad_env), "config")
     assert res.returncode != 0
-    assert "BASTION_MAC_IP6" in res.stderr
+    assert "set BASTION_MAC_" in res.stderr   # Compose names either missing one first

@@ -239,6 +239,7 @@ def test_server_backup_snippet_runs_real_sqlite_and_cleans_up(tmp_path):
 
 def test_install_uninstall_status_and_restore_test(tmp_path):
     _repo, script, bin_dir, backup_dir, fake_home, log_dir = _make_env(tmp_path)
+    _write_exec(bin_dir / "uname", "echo Darwin\n")   # CI runs on Linux
     lctl_log = log_dir / "launchctl.jsonl"
     _write_exec(
         bin_dir / "launchctl",
