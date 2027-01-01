@@ -60,7 +60,7 @@ services:
     memswap_limit: 192m
 
   ntfy:
-    image: binwiederhier/ntfy:v2.39.0
+    image: binwiederhier/ntfy:v2.40.0
     command: serve
     environment:
       NTFY_BASE_URL: ${NTFY_BASE_URL:-http://localhost:8090}
