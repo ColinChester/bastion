@@ -1,5 +1,5 @@
 # Bastion core: the Warden orchestrator, its agents and the incident page.
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 RUN useradd --uid 10001 --create-home bastion \
     && mkdir /data && chown bastion:bastion /data
